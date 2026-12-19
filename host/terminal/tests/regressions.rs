@@ -389,6 +389,8 @@ component App
       scrollBy("list", 0, 999)
     if k == "v"
       scrollIntoView("row-10", block="end")
+    if k == "s"
+      scrollIntoView("row-4", block="start")
   view
     column keydown=onKey width="100%" height="100%"
       scroll id="list" height="6lh" width="10ch" border="thin solid light-dark(#000000, #ffffff)"
@@ -400,29 +402,43 @@ component App
         let rows: String = rows.iter().map(|row| format!("│{row:<8}│\n")).collect();
         format!("┌────────┐\n{rows}└────────┘")
     };
-    let screen = |host: &mut Host| host.frame().grid.text().trim_end().to_string();
+    let mut vt = Vt::new(&host);
+    let mut screen = |host: &mut Host| {
+        vt.render(host);
+        vt.text(false).trim_end().to_string()
+    };
     let top = boxed(["Row 1", "Row 2", "Row 3", "Row 4"]);
+    let middle = boxed(["Row 4", "Row 5", "Row 6", "Row 7"]);
     let end = boxed(["Row 7", "Row 8", "Row 9", "Row 10"]);
     assert_eq!(screen(&mut host), top);
 
-    for reveal in [Key::Named("End"), Key::Char('b'), Key::Char('v')] {
+    for (reveal, expected) in [
+        (Key::Named("End"), &end),
+        (Key::Char('b'), &end),
+        (Key::Char('v'), &end),
+        (Key::Char('s'), &middle),
+    ] {
         host.handle_key(reveal.clone()).unwrap();
-        assert_eq!(screen(&mut host), end, "{reveal:?}");
+        assert_eq!(screen(&mut host), *expected, "{reveal:?}");
         host.handle_key(Key::Named("Home")).unwrap();
         assert_eq!(screen(&mut host), top);
     }
 
-    // The wheel also scrolls from over the border.
-    for _ in 0..2 {
+    // The border remains a wheel target.
+    for expected in [middle, end] {
         host.handle_mouse(MouseEvent {
             col: 0,
             row: 0,
             kind: MouseKind::WheelDown,
         })
         .unwrap();
-        host.frame();
+        assert_eq!(screen(&mut host), expected);
     }
-    assert_eq!(screen(&mut host), end);
+
+    // Hiding the bottom border cannot add another row of travel.
+    host.commit_presented(host.stage_slice(0, 5, true));
+    assert!(!host.scroll_primary(exact_terminal::ROW));
+    assert!(host.scroll_primary(-exact_terminal::ROW));
 }
 
 #[test]

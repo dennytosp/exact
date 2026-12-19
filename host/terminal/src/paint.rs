@@ -14,7 +14,7 @@ use crate::raster::PixelRasterOverride;
 use crate::surface::SurfaceStore;
 use crate::{COLUMN, ROW};
 use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
-use exact_scene::{Kind, Paint, Snapshot, Text, TextColour, TextStyle};
+use exact_scene::{ClipRect, Kind, Paint, Snapshot, Text, TextColour, TextStyle};
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -26,8 +26,8 @@ pub struct Painted {
     pub hits: Vec<(u32, CellRect)>,
     /// Editable field caret stops in the same frame as the hit boxes.
     pub fields: Vec<FieldHits>,
-    /// Scrollable containers: `(node, visible_rect, height_px)`, where the height is that of the
-    /// content and the drawn borders around it.
+    /// Each scroller stores `(node, visible_hit_rect, maximum_offset_px)`.
+    /// Clipping the hit area leaves the scroll range unchanged.
     pub scrollers: Vec<(u32, CellRect, f32)>,
     /// Image nodes and their cell rects for kitty/iTerm2 emission.
     pub images: Vec<(u32, CellRect)>,
@@ -83,14 +83,15 @@ pub(crate) fn inner_content_rect(rect: CellRect, paint_row: Option<Paint>) -> Ce
     }
 }
 
-/// The top, in the window, and the height of a scroller's port: its box inside the drawn borders.
-pub(crate) fn scroll_port(snapshot: &Snapshot, node: u32) -> Option<(f32, f32)> {
-    let (_, y, _, h) = snapshot.window_frame(node)?;
-    let (top, bottom) = snapshot.row::<Paint>(node).map_or((0.0, 0.0), |(p, _)| {
-        let side = |width: f32| if width > 0.0 { ROW } else { 0.0 };
-        (side(p.top), side(p.bottom))
-    });
-    Some((y + top, (h - top - bottom).max(0.0)))
+/// Layout measures the content bottom from the inner edge of the border.
+pub(crate) fn scroll_port(
+    snapshot: &Snapshot,
+    node: u32,
+    meta: Option<&TerminalNodeMeta>,
+) -> Option<(ClipRect, f32)> {
+    let bottom = meta?.content_bottom?;
+    let (port, _) = snapshot.row::<ClipRect>(node)?;
+    Some((*port, (bottom - port.height).max(0.0)))
 }
 
 fn rgba_to_rgb(rgba: u32) -> Option<Rgb> {
@@ -419,14 +420,9 @@ fn paint_node(
         _ => {}
     }
 
-    // Scroll offset for children (defense-in-depth clamp to content bounds).
-    let is_scroll = flags & exact_scene::flag::SCROLLS != 0;
-    let child_dy = if is_scroll {
-        let port_h = scroll_port(ctx.snapshot, node_id).map_or(wh, |(_, h)| h);
-        let content_h = meta.and_then(|m| m.content_bottom).unwrap_or(port_h);
-        out.scrollers
-            .push((node_id, visible, content_h + (wh - port_h)));
-        let max_off = (content_h - port_h).max(0.0);
+    let child_dy = if flags & exact_scene::flag::SCROLLS != 0 {
+        let max_off = scroll_port(ctx.snapshot, node_id, meta).map_or(0.0, |(_, max)| max);
+        out.scrollers.push((node_id, visible, max_off));
         let scroll_off = ctx
             .scroll
             .get(&node_id)
