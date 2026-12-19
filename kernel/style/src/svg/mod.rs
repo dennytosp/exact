@@ -22,6 +22,12 @@ pub use path::{parse_d, parse_d_motion, parse_d_whole, parse_points, Path, Seg};
 pub use shape::{circle, dash_scale, ellipse, geometry, view_box, view_box_transform, ViewBox};
 pub use transform::{Affine, TransformList, TransformOrigin};
 
+/// `url(#id)` for a stylesheet: one URL token whatever the id holds (CSS Syntax 3 §4.3.6).
+pub fn css_url(id: &str) -> String {
+    use cssparser::ToCss;
+    cssparser::Token::UnquotedUrl(format!("#{id}").into()).to_css_string()
+}
+
 /// SVG paint (`fill`, `stroke`, `stop-color`): `none`, `currentcolor`, a
 /// colour, or a paint server `url(#id)` with an optional fallback (LLP
 /// 1055.000 D3, D7). Only same-document references: an external URL is
@@ -125,7 +131,11 @@ impl Paint {
                     PaintFallback::CurrentColor => " currentcolor".into(),
                     PaintFallback::Color(c) => format!(" {}", Paint::Color(*c).text(mode)),
                 };
-                format!("url(#{id}){tail}")
+                let url = match mode {
+                    ColorText::Css => css_url(id),
+                    ColorText::Wire => format!("url(#{id})"),
+                };
+                format!("{url}{tail}")
             }
         }
     }
@@ -228,7 +238,7 @@ impl MarkerRef {
         Some(MarkerRef(Some(id.into())))
     }
 
-    /// The value as CSS reads it.
+    /// The wire form, with the id as written. A stylesheet takes [`css_url`].
     pub fn css(&self) -> String {
         match &self.0 {
             Some(id) => format!("url(#{id})"),
@@ -299,5 +309,25 @@ impl DashArray {
             out.extend_from_within(..);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paint_server_fragment_stays_one_css_url() {
+        for id in ["paint", "soft shade", "a(b", "it's"] {
+            let paint = Paint::parse(&format!("url(\"#{id}\") none")).unwrap();
+            let css = paint.css();
+            let mut input = cssparser::ParserInput::new(&css);
+            let mut parser = cssparser::Parser::new(&mut input);
+            let url = parser.expect_url().unwrap();
+            assert_eq!(&*url, format!("#{id}"));
+            parser.expect_ident_matching("none").unwrap();
+            assert!(parser.is_exhausted());
+            assert_eq!(paint.wire(), format!("url(#{id}) none"));
+        }
     }
 }

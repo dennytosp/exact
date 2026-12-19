@@ -975,7 +975,9 @@ pub(crate) fn value(
         (Printer::Text, RowValue::Paint(v)) => v.css(),
         (Printer::Text, RowValue::DashArray(v)) => v.css(),
         (Printer::Text, RowValue::PaintOrder(v)) => v.css(),
-        (Printer::Text, RowValue::Marker(v)) => v.css(),
+        (Printer::Text, RowValue::Marker(v)) => v
+            .url()
+            .map_or_else(|| "none".into(), exact_kernel_style::svg::css_url),
         (Printer::Text, RowValue::AspectRatio(v)) => v.css(),
         (Printer::Text, RowValue::Tracks(v)) => v.css().into(),
         (Printer::Text, RowValue::Placement(v)) => v.css(),

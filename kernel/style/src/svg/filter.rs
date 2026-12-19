@@ -191,10 +191,7 @@ impl FilterList {
             .iter()
             .map(|f| match f {
                 FilterFn::Url(id) => match mode {
-                    ColorText::Css => {
-                        use cssparser::ToCss;
-                        cssparser::Token::UnquotedUrl(format!("#{id}").into()).to_css_string()
-                    }
+                    ColorText::Css => super::css_url(id),
                     ColorText::Wire => format!("url(#{id})"),
                 },
                 FilterFn::Blur(v) => format!("blur({}px)", n(*v)),
