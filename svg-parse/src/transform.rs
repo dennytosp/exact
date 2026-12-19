@@ -233,7 +233,7 @@ fn number(text: &str) -> Option<f32> {
     v.is_finite().then_some(v)
 }
 
-/// `text` without its unit `unit`, in any ASCII case.
+/// CSS Values 4 §5.4 makes unit identifiers ASCII case-insensitive.
 fn strip_unit<'a>(text: &'a str, unit: &str) -> Option<&'a str> {
     let (number, found) = text.split_at_checked(text.len().checked_sub(unit.len())?)?;
     found.eq_ignore_ascii_case(unit).then_some(number)
@@ -244,16 +244,12 @@ pub fn parse_length(text: &str) -> Option<f32> {
 }
 
 fn angle(text: &str) -> Option<f32> {
-    let (n, scale) = if let Some(n) = strip_unit(text, "deg") {
-        (n, 1.0)
-    } else if let Some(n) = strip_unit(text, "grad") {
-        (n, 0.9)
-    } else if let Some(n) = strip_unit(text, "rad") {
-        (n, 180.0 / std::f32::consts::PI)
-    } else if let Some(n) = strip_unit(text, "turn") {
-        (n, 360.0)
-    } else {
-        (text, 1.0)
-    };
-    number(n).map(|v| v * scale)
+    const RAD: f32 = 180.0 / std::f32::consts::PI;
+    // Match grad before its suffix rad.
+    for (unit, scale) in [("deg", 1.0), ("grad", 0.9), ("rad", RAD), ("turn", 360.0)] {
+        if let Some(n) = strip_unit(text, unit) {
+            return Some(number(n)? * scale);
+        }
+    }
+    number(text)
 }
