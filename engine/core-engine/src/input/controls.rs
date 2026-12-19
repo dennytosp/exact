@@ -446,7 +446,8 @@ where
         if !valid_date_or_time(kind, text, props.as_ref()) {
             return Verdict::CommitRefused;
         }
-        let record = Value::record(vec![Value::str(text), Value::str(""), Value::Bool(false)]);
+        let value = Value::str(text);
+        let record = exact_core_plan::input_record(&value, false, [0, 0], "none", "", None);
         self.deliver_input_then_change(
             id,
             self.control_events(id, true),
@@ -455,7 +456,7 @@ where
                     && (!cfg!(feature = "form-controls")
                         || valid_date_or_time(kind, text, Some(props)))
             },
-            Value::str(text),
+            value,
             record,
             writes,
         )

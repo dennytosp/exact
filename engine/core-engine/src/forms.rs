@@ -19,11 +19,18 @@ where
         let (payload, raw_str) = crate::input::controls::payload(node_kind, value, || {
             session.reader().get(id).map(|row| row.properties)
         })?;
-        let record = Value::record(vec![
-            Value::str(&raw_str),
-            Value::str(""),
-            Value::Bool(false),
-        ]);
+        // As in HTML, the event's `value` on a checkbox is the authored one, not its state.
+        let (text, checked) = match payload {
+            Value::Bool(checked) => {
+                use exact_core::scene_delta::StringProperty;
+                let props = session.reader().get(id).map(|row| row.properties);
+                let authored = props.and_then(|p| p.owned(StringProperty::Value).ok().flatten());
+                (authored.unwrap_or_else(|| "on".into()), checked)
+            }
+            _ => (raw_str, false),
+        };
+        let text = Value::str(&text);
+        let record = exact_core_plan::input_record(&text, checked, [0, 0], "none", "", None);
         Some((payload, record))
     }
 }
