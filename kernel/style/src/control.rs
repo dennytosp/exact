@@ -98,14 +98,16 @@ impl Range {
         let Some(step) = self.step else {
             return clamped;
         };
+        let tidy = |x: f64| (x * 1e9).round() / 1e9;
         let mut snapped = self.min + ((clamped - self.min) / step + 0.5).floor() * step;
-        // A step at `max` can land above it by the rounding error of these sums.
-        if snapped - self.max > 4.0 * f64::EPSILON * self.max.max(-self.min) {
+        // Rounding can recover the last step only if it preserves the step and
+        // its origin. Otherwise a small offset could disappear with the error.
+        if snapped > self.max
+            && (tidy(snapped) != self.max || tidy(self.min) != self.min || tidy(step) != step)
+        {
             snapped -= step;
         }
-        // Tidy the float: a step of 0.01 lands on 0.85, not 0.8500000000000001.
-        let tidy = (snapped * 1e9).round() / 1e9;
-        tidy.clamp(self.min, self.max)
+        tidy(snapped).clamp(self.min, self.max)
     }
 
     /// The value a range shows: its `value` sanitized, or with none (or an
@@ -197,8 +199,12 @@ mod tests {
         ] {
             assert_eq!(largest(min, max, step), max, "{min} to {max} by {step}");
         }
-        // A maximum between steps stays out of reach, however near the next step is.
+        // Even a small gap can put the last step out of range.
         assert_eq!(largest(0.0, 2.7, 1.0), 2.0);
         assert_eq!(largest(0.0000000001, 2.0, 1.0), 1.0);
+        assert_eq!(largest(0.0, 2.999999999999999, 1.0), 2.0);
+        assert_eq!(largest(1e-15, 2.0, 1.0), 1.0);
+        assert_eq!(largest(0.0, 2.0, 1.0000000000000002), 1.0);
+        assert_eq!(largest(-100_000_000.0, 0.99999999, 1.0), 0.0);
     }
 }

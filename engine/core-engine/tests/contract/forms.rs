@@ -160,27 +160,28 @@ fn a_range_delivers_and_shows_a_maximum_on_a_step() {
     column:
       input type="range" min=0.8 max=1.4 step=0.05 value=amount input=edit aria-label="Text size"
       text `${amount}`
+      input type="range" max="2.999999999999999" value=3 aria-label="Count"
 "#,
     )
     .unwrap();
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
-    let update = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot| {
-        let ack = received(engine, scene);
-        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
-    };
-    update(&mut engine, &mut scene);
+    present(&mut engine, &mut scene);
     let ids = &scene.item(scene.tables().roots[0]).unwrap().children;
-    let &[slider, amount] = ids.as_slice() else {
+    let &[slider, amount, count] = ids.as_slice() else {
         panic!("unexpected range projection")
     };
+    assert!(matches!(
+        engine.form_state(count),
+        Some(FormState::Range { value: 2.0, .. })
+    ));
     let edit = ControlEdit::Adjust {
         value: 1.4,
         commit: false,
     };
     assert!(engine.edit_control(slider, edit).unwrap());
-    update(&mut engine, &mut scene);
+    present(&mut engine, &mut scene);
     assert_eq!(scene.row::<Text>(amount).unwrap().1, "1.4");
     assert_eq!(
         engine.form_state(slider),
