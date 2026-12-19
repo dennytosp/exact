@@ -11,6 +11,7 @@
 pub use crate::style::wide::Lookup;
 use crate::style::{Color, ColorValue};
 use exact_motion::word::{split_top_level, strip_unit};
+use exact_num::{css_f32, css_f64, is_css_number};
 use std::fmt::Write as _;
 
 /// Most stops one gradient takes: a bound on what crosses to a native host.
@@ -889,6 +890,12 @@ pub fn split_top(text: &str, sep: char) -> Vec<&str> {
     split_top_iter(text, sep).collect()
 }
 
+/// Whether `word` is a zero without a unit. A nonzero number that underflows
+/// an `f32` is not.
+fn css_zero(word: &str) -> bool {
+    css_f64(word) == Some(0.0)
+}
+
 fn angle(token: &str) -> Option<f32> {
     let (number, per_degree) = if let Some(n) = strip_unit(token, "deg") {
         (n, 1.0)
@@ -901,12 +908,11 @@ fn angle(token: &str) -> Option<f32> {
     } else {
         (token, 0.0)
     };
-    let n = exact_num::parse_f32(number).ok()?;
     // A unitless angle is only zero.
     let deg = if per_degree == 0.0 {
-        (n == 0.0).then_some(0.0)?
+        css_zero(number).then_some(0.0)?
     } else {
-        n * per_degree
+        css_f32(number)? * per_degree
     };
     deg.is_finite().then_some(deg)
 }
@@ -1091,16 +1097,13 @@ fn position(words: &[&str]) -> Result<[Length; 2], &'static str> {
             return Some((Length::Percent(50.0), true, true));
         }
         let length = if let Some(p) = w.strip_suffix('%') {
-            Length::Percent(exact_num::parse_f32(p).ok()?)
+            Length::Percent(css_f32(p)?)
         } else if let Some(px) = strip_unit(w, "px") {
-            Length::Px(exact_num::parse_f32(px).ok()?)
+            Length::Px(css_f32(px)?)
         } else {
-            (exact_num::parse_f32(w).ok()? == 0.0).then_some(Length::Px(0.0))?
+            css_zero(w).then_some(Length::Px(0.0))?
         };
-        match length {
-            Length::Px(n) | Length::Percent(n) if !n.is_finite() => None,
-            _ => Some((length, true, true)),
-        }
+        Some((length, true, true))
     };
     let center = Length::Percent(50.0);
     match words {
@@ -1134,7 +1137,7 @@ fn stops<'a>(
     // A conic stop's position may be an angle: its share of the turn.
     let percent = |w: &str| -> Option<f32> {
         if let Some(p) = w.strip_suffix('%') {
-            return exact_num::parse_f32(p).ok();
+            return css_f32(p);
         }
         conic.then(|| angle(w)).flatten().map(|deg| deg / 3.6)
     };
@@ -1185,10 +1188,10 @@ fn stops<'a>(
                 (n, StopUnit::Percent)
             } else if !conic {
                 let n = if let Some(px) = strip_unit(w, "px") {
-                    exact_num::parse_f32(px).ok()
+                    css_f32(px)
                 } else {
-                    exact_num::parse_f32(w).ok().filter(|n| *n == 0.0)
-                }.filter(|n| n.is_finite())
+                    css_zero(w).then_some(0.0)
+                }
                     .ok_or("a stop's position is a percentage or a px length (or unitless zero); other lengths are not implemented")?;
                 has_px = true;
                 (n, StopUnit::Px)
@@ -1247,7 +1250,7 @@ fn is_position(word: &str) -> bool {
         .strip_suffix('%')
         .or_else(|| strip_unit(word, "px"))
         .unwrap_or(word);
-    exact_num::parse_f32(number).is_ok()
+    is_css_number(number)
 }
 
 #[cfg(test)]
