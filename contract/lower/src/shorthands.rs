@@ -1,5 +1,6 @@
 //! CSS shorthands project literal choices into existing longhand bindings.
 use super::*;
+use crate::values::style_input;
 use contract_syntax::TemplatePart;
 use exact_kernel_style::style::sides as box_sides;
 
@@ -49,6 +50,7 @@ pub(crate) fn rows(name: &str) -> &'static [StyleId] {
 }
 
 pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, LowerError> {
+    let value = style_input(value);
     let mut out = value.clone();
     // A longhand whose keywords the row does not hold: a literal keyword
     // becomes its number, anything else is the row's own value.
@@ -82,7 +84,7 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         _ if longhand
             && !matches!(
                 value,
-                Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. } | Expr::Typed(..)
+                Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
             ) => {}
         Expr::Str(text, span) if name == "columns" => {
             out = columns(text, *span)?[index].clone();
@@ -101,8 +103,6 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
             **none = component(none, name, index)?;
         }
         Expr::Let { body, .. } => **body = component(body, name, index)?,
-        // An enum prop's argument: its longhand is no member of the enum.
-        Expr::Typed(inner, ..) => out = component(inner, name, index)?,
         Expr::Str(text, span) => {
             if name == "text-decoration" {
                 out = Expr::Str(decoration(text, *span)?, *span);
@@ -606,7 +606,8 @@ impl Lowerer<'_> {
         font: &[FontUse],
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<(), LowerError> {
-        if let (true, Expr::Str(text, span)) = (a.name == "font", &a.value) {
+        let input = style_input(&a.value);
+        if let (true, Expr::Str(text, span)) = (a.name == "font", input) {
             if let Some(keyword) = font_clear(text) {
                 let clear = Attr {
                     value: Expr::Str(keyword.into(), *span),
@@ -634,7 +635,7 @@ impl Lowerer<'_> {
                 | "column-rule"
                 | "outline"
         ) {
-            if let Expr::Str(text, span) = &a.value {
+            if let Expr::Str(text, span) = input {
                 let parts = border(&a.name, text, *span)?;
                 let mut compiled = Vec::with_capacity(3);
                 for value in parts {
@@ -681,7 +682,7 @@ impl Lowerer<'_> {
 
 /// Native interaction limits must also cover computed expressions, not only literals.
 pub(crate) fn portable_literal(value: &Expr, name: &str) -> Result<(), LowerError> {
-    match value {
+    match style_input(value) {
         Expr::Str(_, _) => Ok(()),
         Expr::Ternary(_, yes, no, _) | Expr::Match { some: yes, none: no, .. } => { portable_literal(yes, name)?; portable_literal(no, name) },
         Expr::Let { body, .. } => portable_literal(body, name),
@@ -794,7 +795,7 @@ pub(crate) fn check_text_box(
 /// conditional class's absent row) takes the row's initial value, which
 /// trims nothing, makes no columns and lays nothing out as flex or grid.
 pub(super) fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
-    match e {
+    match style_input(e) {
         Expr::Str(s, span) => Some(vec![(s.as_str(), *span)]),
         Expr::None(_) => Some(Vec::new()),
         Expr::Ternary(_, yes, no, _)
@@ -803,7 +804,7 @@ pub(super) fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
             none: no,
             ..
         } => Some([literals(yes)?, literals(no)?].concat()),
-        Expr::Let { body, .. } | Expr::Typed(body, ..) => literals(body),
+        Expr::Let { body, .. } => literals(body),
         _ => None,
     }
 }
@@ -919,7 +920,7 @@ pub(crate) fn computed_list<'e>(
             a.extend(b);
             (a.len() <= MOST).then_some(a)
         };
-        Some(match e {
+        Some(match style_input(e) {
             Expr::Str(s, _) => vec![s.clone()],
             Expr::Template(parts, _) => {
                 let mut out = vec![String::new()];
@@ -953,7 +954,6 @@ pub(crate) fn computed_list<'e>(
                 env.pop();
                 out?
             }
-            Expr::Typed(inner, ..) => texts(inner, body, env, depth)?,
             Expr::Ident(name, _) => match env.iter().rev().find(|(n, _)| n == name) {
                 Some(&(_, value)) => texts(value, body, env, depth)?,
                 None => vec!["x".into()],
@@ -986,7 +986,7 @@ pub(crate) fn computed_list<'e>(
         body: &dyn Fn(&str) -> Option<&'e Expr>,
         env: &mut Env<'e>,
     ) -> Option<Span> {
-        match e {
+        match style_input(e) {
             Expr::Str(..) => None,
             // Refused only where an interpolation adds a value: its white
             // space outside the template's parentheses.
@@ -1009,7 +1009,6 @@ pub(crate) fn computed_list<'e>(
                 env.pop();
                 out
             }
-            Expr::Typed(inner, ..) => lists(inner, body, env),
             e => more(e, body, env, 1).then(|| e.span()),
         }
     }
@@ -1037,7 +1036,7 @@ pub(crate) fn computed_list<'e>(
 pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, LowerError> {
     let rows = longhands(name).len();
     fn widest(name: &str, rows: usize, e: &Expr) -> Result<usize, LowerError> {
-        Ok(match e {
+        Ok(match style_input(e) {
             Expr::Str(s, span) => {
                 let n = box_sides::values(s).len();
                 if name == "border-radius" && box_sides::elliptical(s) {
@@ -1087,12 +1086,12 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
             Expr::Match { some, none, .. } => {
                 widest(name, rows, some)?.max(widest(name, rows, none)?)
             }
-            Expr::Let { body, .. } | Expr::Typed(body, ..) => widest(name, rows, body)?,
+            Expr::Let { body, .. } => widest(name, rows, body)?,
             _ => 1,
         })
     }
     fn side(e: &Expr, i: usize) -> Expr {
-        match e {
+        match style_input(e) {
             Expr::Str(s, span) => {
                 let v = box_sides::values(s);
                 if v.is_empty() {
@@ -1144,8 +1143,6 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                 body: Box::new(side(body, i)),
                 span: *span,
             },
-            // An enum prop's argument: a side is no member of the enum.
-            Expr::Typed(inner, ..) => side(inner, i),
             other => other.clone(),
         }
     }

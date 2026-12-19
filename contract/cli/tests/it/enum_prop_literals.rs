@@ -1,40 +1,31 @@
-//! A literal passed to an inline `enum<…>` prop is the style value it spells,
-//! as it is through a `string` prop.
+//! A literal passed through an inline enum prop has the same style as through a string prop.
 
-use crate::exact_runner::Kernel;
-use crate::exact_runner::{DataError, DataSource, Runner};
-use exact_plan::Value;
+use crate::style_snapshot::{project, style};
 
-struct NoData;
-
-impl DataSource for NoData {
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
+fn through(ty: &str, view: &str, value: &str) -> String {
+    argument(ty, view, &format!("\"{value}\""))
 }
 
-/// `T(p=value)` with `p` declared as `ty`, read by the line `view`.
-fn through(ty: &str, view: &str, value: &str) -> String {
+fn argument(ty: &str, view: &str, value: &str) -> String {
     format!(
-        "component App\n  state calls = 0\n  action seen\n    calls = calls + 1\n  view\n    T(p=\"{value}\", seen=seen)\ncomponent T\n  props\n    p: {ty}\n    seen: action\n  view\n    {view}\n"
+        r#"component App
+  state calls = 0
+  action seen
+    calls = calls + 1
+  view
+    T(p={value}, seen=seen)
+component T
+  props
+    p: {ty}
+    seen: action
+  view
+    {view}
+"#
     )
 }
 
 fn inline(value: &str) -> String {
     format!("enum<\"{value}\", \"zz\">")
-}
-
-/// The style the box `t` gets, or the id its source is refused with.
-fn style(src: &str) -> String {
-    let plan = match contract::compile(src) {
-        Ok(plan) => contract::bake(plan, NoData).unwrap(),
-        Err(e) => return e.id.to_string(),
-    };
-    let kernel = Kernel::with_monospace();
-    let r = Runner::boot(plan, NoData, kernel, Default::default(), "/").unwrap();
-    let k = r.kernel();
-    let node = k.node_by_key(k.find_by_test_id("t")[0]).unwrap();
-    format!("{:?}", node.style)
 }
 
 #[test]
@@ -45,26 +36,46 @@ fn a_shorthand_splits_the_literal_of_an_inline_enum_prop() {
         ("border-radius", "4px 8px"),
         ("gap", "4px 8px"),
         ("border", "1px solid red"),
+        ("outline", "2px solid red"),
+        ("column-rule-width", "thin"),
         ("flex", "2 0 10px"),
         ("transform", "scale(1.2)"),
     ] {
         let view = format!("view testId=\"t\" {attr}=p width=100 height=50");
-        let want = style(&through("string", &view, value));
-        assert!(want.contains("StyleProps"), "{attr}: {want}");
-        let got = style(&through(&inline(value), &view, value));
-        assert_eq!(got, want, "{attr}");
+        let want = project(&through("string", &view, value));
+        let got = project(&through(&inline(value), &view, value));
+        assert_eq!(style(&got, "t"), style(&want, "t"), "{attr}");
+    }
+}
+
+#[test]
+fn an_enum_literal_emits_the_same_plan_as_a_string() {
+    for (view, value) in [("text \"t\" font=p", "unset"), ("view width=p", "4px")] {
+        let plan = |ty| {
+            contract::compile(&through(ty, view, value))
+                .unwrap()
+                .encode()
+        };
+        assert_eq!(plan(&inline(value)), plan("string"), "{view}");
     }
 }
 
 #[test]
 fn the_literal_of_an_inline_enum_prop_is_checked_as_written() {
-    let refusal = |ty: &str, view: &str, value: &str| {
-        let refused = contract::compile(&through(ty, view, value)).err();
-        refused.map(|e| e.id.to_string())
-    };
     for (view, value, want) in [
-        ("view width=p", "nonsense", Some("lower-attr-value")),
         ("view padding=p", "nonsense", Some("lower-attr-value")),
+        ("view gap=p", "1px 2px 3px", Some("lower-attr-value")),
+        ("view user-select=p", "none", None),
+        (
+            "view user-select=p",
+            "contain",
+            Some("lower-css-user-select"),
+        ),
+        ("view content-visibility=p", "auto", None),
+        ("view contain-intrinsic-height=p", "auto 100px", None),
+        ("view -exact-safe-area-ignore=p", "none", None),
+        ("view font-family=p", "serif", None),
+        ("view list-style=p", "none", None),
         ("view intersect=seen intersect-margin=p", "200px 0px", None),
         (
             "view intersect=seen intersect-margin=p",
@@ -73,8 +84,22 @@ fn the_literal_of_an_inline_enum_prop_is_checked_as_written() {
         ),
     ] {
         for ty in ["string", &inline(value)] {
-            let got = refusal(ty, view, value);
+            let got = contract::compile(&through(ty, view, value))
+                .err()
+                .map(|e| e.id);
             assert_eq!(got.as_deref(), want, "{view} with {value:?} as {ty}");
         }
     }
+    let choice = argument(
+        r#"enum<"serif", "monospace">"#,
+        "view font-family=p",
+        r#"(calls == 0 ? "serif" : "monospace")"#,
+    );
+    contract::compile(&choice).unwrap();
+    let bad_width = through(&inline("nonsense"), "view width=p", "nonsense");
+    let error = contract::compile(&bad_width).unwrap_err();
+    assert_eq!(error.id, "lower-attr-value");
+    assert_eq!(error.span.line, 6, "the argument at the call site");
+    let bad = through(&inline("0"), "view padding=p", "4px 8px");
+    assert_eq!(contract::compile(&bad).unwrap_err().id, "type-prop");
 }
