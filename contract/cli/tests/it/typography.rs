@@ -28,20 +28,21 @@ fn boot(src: &str) -> Runner<NoData> {
     .unwrap()
 }
 
-/// `normal` undoes the spacing a text would inherit.
 #[test]
 fn letter_spacing_normal_compiles_to_no_added_space() {
+    use exact_kernel_style::StyleId::LetterSpacing;
+
     let r = boot(concat!(
-        "component App\n  view\n    column letter-spacing=\"0.1em\"\n",
+        "component App\n  view\n    column font-size=16 letter-spacing=\"0.125em\"\n",
+        "      text \"a\" testId=\"inherited\"\n",
         "      text \"a\" testId=\"reset\" letter-spacing=\"normal\"\n",
     ));
     let k = r.kernel();
-    let node = k.node_by_key(k.find_by_test_id("reset")[0]).unwrap();
-    assert_eq!(node.style.letter_spacing, 0.0);
-    assert!(node
-        .style
-        .mask
-        .has(exact_kernel_style::StyleId::LetterSpacing));
+    let node = |id: &str| k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
+    let spacing = |id| node(id).computed_row(LetterSpacing, |s| s.letter_spacing);
+    assert_eq!(spacing("inherited"), 2.0);
+    assert_eq!(spacing("reset"), 0.0);
+    assert!(node("reset").style.mask.has(LetterSpacing));
 }
 
 #[test]
