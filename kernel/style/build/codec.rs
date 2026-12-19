@@ -232,11 +232,11 @@ impl Codec {
             Codec::Placement => format!("w.placement(&{access});"),
             Codec::Transitions => format!("w.transitions(&{access});"),
             Codec::Animations => format!("w.animations(&{access});"),
-            // @ref LLP 1095 D1 — a colour-carrying value keeps its references.
+            // The wire preserves colour references (LLP 1095 D1) and literal SVG fragment ids.
             Codec::CssValue {
                 variant:
-                    "Paint" | "Filter" | "BackgroundImage" | "MaskImage" | "BoxShadow" | "TextShadow"
-                    | "SymbolPalette",
+                    "Paint" | "Marker" | "Filter" | "BackgroundImage" | "MaskImage" | "BoxShadow"
+                    | "TextShadow" | "SymbolPalette",
                 ..
             } => format!("w.string(&{access}.wire());"),
             Codec::CssValue { .. } => format!("w.string(&{access}.css());"),

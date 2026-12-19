@@ -22,10 +22,13 @@ pub use path::{parse_d, parse_d_motion, parse_d_whole, parse_points, Path, Seg};
 pub use shape::{circle, dash_scale, ellipse, geometry, view_box, view_box_transform, ViewBox};
 pub use transform::{Affine, TransformList, TransformOrigin};
 
-/// `url(#id)` for a stylesheet: one URL token whatever the id holds (CSS Syntax 3 §4.3.6).
-pub fn css_url(id: &str) -> String {
+/// CSS needs a single URL token. The wire reader takes the fragment literally.
+fn url_text(id: &str, mode: ColorText) -> String {
     use cssparser::ToCss;
-    cssparser::Token::UnquotedUrl(format!("#{id}").into()).to_css_string()
+    match mode {
+        ColorText::Css => cssparser::Token::UnquotedUrl(format!("#{id}").into()).to_css_string(),
+        ColorText::Wire => format!("url(#{id})"),
+    }
 }
 
 /// SVG paint (`fill`, `stroke`, `stop-color`): `none`, `currentcolor`, a
@@ -125,17 +128,17 @@ impl Paint {
                 out
             }
             Paint::Url(id, fallback) => {
-                let tail = match fallback {
-                    PaintFallback::Default => String::new(),
-                    PaintFallback::None => " none".into(),
-                    PaintFallback::CurrentColor => " currentcolor".into(),
-                    PaintFallback::Color(c) => format!(" {}", Paint::Color(*c).text(mode)),
-                };
-                let url = match mode {
-                    ColorText::Css => css_url(id),
-                    ColorText::Wire => format!("url(#{id})"),
-                };
-                format!("{url}{tail}")
+                let mut out = url_text(id, mode);
+                match fallback {
+                    PaintFallback::Default => {}
+                    PaintFallback::None => out.push_str(" none"),
+                    PaintFallback::CurrentColor => out.push_str(" currentcolor"),
+                    PaintFallback::Color(c) => {
+                        out.push(' ');
+                        crate::gradient::color_text(&mut out, *c, mode);
+                    }
+                }
+                out
             }
         }
     }
@@ -238,10 +241,18 @@ impl MarkerRef {
         Some(MarkerRef(Some(id.into())))
     }
 
-    /// The wire form, with the id as written. A stylesheet takes [`css_url`].
+    /// The value as CSS reads it.
     pub fn css(&self) -> String {
+        self.text(ColorText::Css)
+    }
+
+    pub(crate) fn wire(&self) -> String {
+        self.text(ColorText::Wire)
+    }
+
+    fn text(&self, mode: ColorText) -> String {
         match &self.0 {
-            Some(id) => format!("url(#{id})"),
+            Some(id) => url_text(id, mode),
             None => "none".into(),
         }
     }
@@ -329,5 +340,24 @@ mod tests {
             assert!(parser.is_exhausted());
             assert_eq!(paint.wire(), format!("url(#{id}) none"));
         }
+    }
+
+    #[test]
+    fn marker_css_escapes_the_id_only_for_the_browser() {
+        use crate::wire::codec::{Reader, Writer};
+        use crate::{StyleId, StyleProps, StyleValue};
+
+        let mut style = StyleProps::default();
+        style
+            .set_dynamic(
+                StyleId::MarkerEnd,
+                &StyleValue::Text("url('#arrow head')".into()),
+            )
+            .unwrap();
+        let mut bytes = Writer::new();
+        style.encode_patch(&mut bytes);
+        let decoded = StyleProps::decode_patch(&mut Reader::new(bytes.as_slice())).unwrap();
+        assert_eq!(decoded.marker_end.url(), Some("arrow head"));
+        assert_eq!(decoded.marker_end.css(), r"url(#arrow\20 head)");
     }
 }

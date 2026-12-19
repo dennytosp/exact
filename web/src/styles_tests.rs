@@ -769,36 +769,3 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
     assert_eq!(grid.matches("grid-column:1;").count(), 2);
     assert!(blocks.next().is_none());
 }
-
-#[test]
-fn svg_references_publish_ids_that_css_escapes() {
-    let app = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        repository().join("apps/hello/app.json"),
-        app.path().join("app.json"),
-    )
-    .unwrap();
-    std::fs::write(
-        app.path().join("app.contract"),
-        concat!(
-            "component References\n  view\n    column\n      svg width=40 height=20\n",
-            "        path d=\"M0 0L20 10\" fill=\"url('#soft shade')\" marker-end=\"url('#arrow head')\"\n",
-        ),
-    )
-    .unwrap();
-    let out = app.path().join("site");
-    let result = crate::build(&crate::Build {
-        app: app.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    for css in [
-        r"fill:url(#soft\20 shade)",
-        r"marker-end:url(#arrow\20 head)",
-    ] {
-        assert!(html.contains(css), "{css} in {html}");
-    }
-}

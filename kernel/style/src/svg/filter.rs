@@ -190,10 +190,7 @@ impl FilterList {
         self.0
             .iter()
             .map(|f| match f {
-                FilterFn::Url(id) => match mode {
-                    ColorText::Css => super::css_url(id),
-                    ColorText::Wire => format!("url(#{id})"),
-                },
+                FilterFn::Url(id) => super::url_text(id, mode),
                 FilterFn::Blur(v) => format!("blur({}px)", n(*v)),
                 FilterFn::Brightness(v) => format!("brightness({})", n(*v)),
                 FilterFn::Contrast(v) => format!("contrast({})", n(*v)),
