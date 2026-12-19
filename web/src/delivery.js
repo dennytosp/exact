@@ -260,6 +260,19 @@ export async function parseRoot(text) {
   };
 }
 
+// Reads the root that follows `root`, signed by both of them.
+async function verifyRootStep(root, nextText, now) {
+  const next = await parseRoot(nextText);
+  if (next.version !== root.version + 1) throw new Error('root version jump');
+  if (next.domain !== root.domain || next.channel !== root.channel) {
+    throw new Error('root owner mismatch');
+  }
+  if (next.issuedAt > now + SKEW_SECS) throw new Error('root: issued in the future');
+  await verifyThreshold(next.payload, next.sigs, root.root, 'root-old');
+  await verifyThreshold(next.payload, next.sigs, next.root, 'root-new');
+  return next;
+}
+
 // Reads signed metadata fields in their fixed order, as the native parser does: a missing,
 // reordered, renamed or empty field refuses the document.
 function metadataFields(payload, header, role) {
@@ -1141,15 +1154,15 @@ export function createDeliveryClient({
       if (!Array.isArray(chain) || chain.length > MAX_ROOT_STEPS) {
         throw new Error('root chain exceeds maximum steps');
       }
-      for (const nextText of chain) {
-        const nextRoot = await parseRoot(nextText);
-        if (nextRoot.version !== root.version + 1) throw new Error('root version jump');
-        if (nextRoot.domain !== root.domain || nextRoot.channel !== root.channel) {
-          throw new Error('root owner mismatch');
-        }
-        if (nextRoot.issuedAt > now + SKEW_SECS) throw new Error('root: issued in the future');
-        await verifyThreshold(nextRoot.payload, nextRoot.sigs, root.root, 'root-old');
-        await verifyThreshold(nextRoot.payload, nextRoot.sigs, nextRoot.root, 'root-new');
+      // A static origin repeats its chain to every client. Resume after the exact root this state
+      // accepted, once the steps from the embedded root to it verify (LLP 1172.014 E3).
+      const held = chain.indexOf(rootText) + 1;
+      let earlier = held ? await parseRoot(bootstrap.root_text) : null;
+      for (const text of chain.slice(chain.indexOf(bootstrap.root_text) + 1, held)) {
+        earlier = await verifyRootStep(earlier, text, now);
+      }
+      for (const nextText of chain.slice(held)) {
+        const nextRoot = await verifyRootStep(root, nextText, now);
         // Persist every authenticated root step at once, extending only the root it verified.
         st = await locked(async () => {
           const current = await loadState();
