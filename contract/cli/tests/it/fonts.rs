@@ -1,8 +1,8 @@
 //! LLP 1019 D1–D3/§5: declared fonts lower to plan identity, and every
 //! portable refusal happens before a host can substitute a font.
 
-use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner};
 use exact_plan::Value;
 
 #[derive(Default)]
@@ -32,7 +32,6 @@ fn a_state_string_can_name_an_installed_family_at_runtime() {
     }
 }
 
-/// An enum is a string when it runs, so its state binds the family as a string's does.
 #[test]
 fn an_enum_names_a_family_as_a_string_does() {
     let bound = |ty: &str, init: &str| {
@@ -68,16 +67,34 @@ fn an_enum_family_that_names_a_bundled_font_is_refused() {
         app.0.join("assets/fixture.ttf"),
     )
     .unwrap();
-    for (ty, init) in [
-        ("enum<\"Arial\", \"Fixture Sans\">", "\"Arial\""),
-        ("option<enum<\"Arial\", \"fixture sans, serif\">>", "none"),
-    ] {
+    let compile = |value: &str| {
         let path = app.write(
             "app.contract",
-            &format!("font \"Fixture Sans\" = \"assets/fixture.ttf\"\ncomponent App\n  state family: {ty} = {init}\n  view\n    text \"x\" font-family=family\n"),
+            &format!(
+                r#"font "Fixture Sans" = "assets/fixture.ttf"
+component App
+  state family: enum<"Arial", "Fixture Sans"> = "Arial"
+  state choice: option<enum<"Arial", "fixture sans, serif">> = none
+  state useFamily = true
+  view
+    text "x" font-family={value}
+"#
+            ),
         );
-        let error = contract::compile_path(&path).unwrap_err();
-        assert_eq!(error.id, "lower-font-runtime-bundled", "{ty}: {error}");
+        contract::compile_path(&path)
+    };
+    compile(r#"(useFamily ? "Fixture Sans" : "serif")"#).unwrap();
+    compile(r#"(match choice { case some(name) => "Arial", case none => "serif" })"#).unwrap();
+    for value in [
+        "family",
+        "choice",
+        r#"(useFamily ? family : "serif")"#,
+        r#"(match choice { case some(name) => name, case none => "serif" })"#,
+    ] {
+        let Err(error) = compile(value) else {
+            panic!("accepted a bundled font in {value}");
+        };
+        assert_eq!(error.id, "lower-font-runtime-bundled", "{value}: {error}");
     }
 }
 

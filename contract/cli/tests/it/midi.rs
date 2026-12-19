@@ -46,27 +46,27 @@ fn midi_commands_events_and_inputs_compile() {
     }
 }
 
-/// `midiinputs=` joins an enum list as it joins a string list: an enum is a string when it runs.
 #[test]
 fn an_enum_list_of_midi_inputs_is_joined() {
-    use exact_plan::{bytecode::instructions, BindingKind, Opcode, Stdlib};
-    for ty in ["string[]", "enum<\"in-1\", \"in-2\">[]"] {
-        let plan = contract::compile(&format!(
-            "component A\n  state out = \"\"\n  state ins: {ty} = [\"in-1\", \"in-2\"]\n  action heard(e: MIDIMessageEvent)\n    out = e.input\n  view\n    column midimessage=heard midiinputs=ins\n"
-        ))
-        .unwrap_or_else(|e| panic!("{ty}: {e}"));
-        let inputs = plan
-            .bindings
-            .iter()
-            .find(|b| {
-                b.kind == BindingKind::Prop && b.id == exact_kernel_style::PropId::MidiInputs as u16
-            })
-            .unwrap();
-        let joins = |i: exact_plan::bytecode::Instruction| {
-            i.op == Opcode::Call && Stdlib::from_wire(i.args[0] as u8) == Some(Stdlib::Join)
-        };
-        let code = plan.code(inputs.expr);
-        assert!(instructions(code).map(Result::unwrap).any(joins), "{ty}");
+    use crate::style_snapshot::{node, project};
+    use exact_kernel_style::PropId;
+    for ty in [
+        "string[]",
+        r#"enum<"in-1", "in-2">[]"#,
+        r#"enum<"in-1", "in-2">[2]"#,
+    ] {
+        let snapshot = project(&format!(
+            r#"component A
+  state out = ""
+  state ins: {ty} = ["in-1", "in-2"]
+  action heard(e: MIDIMessageEvent)
+    out = e.input
+  view
+    column testId="listener" midimessage=heard midiinputs=ins
+"#
+        ));
+        let inputs = node(&snapshot, "listener").props.str(PropId::MidiInputs);
+        assert_eq!(inputs, Some("in-1\nin-2"), "{ty}");
     }
 }
 
