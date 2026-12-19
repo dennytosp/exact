@@ -360,9 +360,13 @@ fn commands_read_a_crlf_line_as_the_styler_does() {
             "{before:?} {command:?}"
         );
     }
-    // A lone `\r` that ends the text is a line ending too: a caret after it
-    // is on a new empty line, as after `\n`.
+}
+
+#[test]
+fn commands_distinguish_a_final_carriage_return_from_content() {
     for (before, command, after) in [
+        ("- [ ]|\r\r", Command::ToggleTask, "- [ ]|\r\r"),
+        ("a\r|", Command::Bullet, "a\r- |"),
         ("~~~\r\n-\r|", Command::Newline, "~~~\r\n-\r\n|"),
         ("ab|c\r", Command::CodeBlock, "```\nab|c\n```\r"),
         ("```\nab|c\n```\r", Command::CodeBlock, "ab|c\r"),
@@ -373,6 +377,12 @@ fn commands_read_a_crlf_line_as_the_styler_does() {
             "{before:?} {command:?}"
         );
     }
+}
+
+#[test]
+fn return_removes_the_line_break_only_when_the_selection_includes_it() {
+    assert_eq!(run("-\r|\nnext", Command::Newline), "|\r\nnext");
+    assert_eq!(run("-|\r\n|next", Command::Newline), "|next");
 }
 
 #[test]
