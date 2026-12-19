@@ -512,10 +512,18 @@ pub(super) async fn handle_http_request(
         .unwrap_or("/");
     let url = format!("{scheme_host}{path_and_query}");
 
-    let mut headers = Vec::with_capacity(req.headers().len());
-    for (name, val) in req.headers() {
-        if let Ok(v) = val.to_str() {
-            headers.push((name.as_str().to_string(), v.to_string()));
+    let mut headers = Vec::with_capacity(req.headers().keys_len());
+    for name in req.headers().keys() {
+        let lines = req.headers().get_all(name).iter();
+        let values: Vec<&str> = lines.filter_map(|v| v.to_str().ok()).collect();
+        if !values.is_empty() {
+            // Cookie lines join with the separator of cookie pairs (RFC 9113 §8.2.3).
+            let separator = if name == http::header::COOKIE {
+                "; "
+            } else {
+                ", "
+            };
+            headers.push((name.as_str().to_string(), values.join(separator)));
         }
     }
 
