@@ -241,13 +241,14 @@ impl MarkerRef {
         Some(MarkerRef(Some(id.into())))
     }
 
-    /// The value as CSS reads it.
+    /// The generated codec calls this method and reads the id back literally.
     pub fn css(&self) -> String {
-        self.text(ColorText::Css)
+        self.text(ColorText::Wire)
     }
 
-    pub(crate) fn wire(&self) -> String {
-        self.text(ColorText::Wire)
+    /// The escaped value for stylesheets and style inspection.
+    pub fn browser_css(&self) -> String {
+        self.text(ColorText::Css)
     }
 
     fn text(&self, mode: ColorText) -> String {
@@ -358,6 +359,9 @@ mod tests {
         style.encode_patch(&mut bytes);
         let decoded = StyleProps::decode_patch(&mut Reader::new(bytes.as_slice())).unwrap();
         assert_eq!(decoded.marker_end.url(), Some("arrow head"));
-        assert_eq!(decoded.marker_end.css(), r"url(#arrow\20 head)");
+        let mut json = String::new();
+        let row = StyleId::MarkerEnd;
+        crate::row_json::row_json(row, decoded.get(row), &mut json);
+        assert_eq!(json, r#""url(#arrow\\20 head)""#);
     }
 }
