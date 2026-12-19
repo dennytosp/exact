@@ -612,6 +612,15 @@ fn collect_applied_styles(file: &File) -> BTreeSet<String> {
                 worklist.push(comp.clone());
             }
         }
+        // No view uses these yet: the outlet adds them when it is expanded.
+        let row_fields = routes.rows.iter().flat_map(|row| &row.fields);
+        for field in routes.fields.iter().chain(row_fields) {
+            if let ("shell" | "pending" | "empty", Expr::Ident(comp, _)) =
+                (field.name.as_str(), &field.value)
+            {
+                worklist.push(comp.clone());
+            }
+        }
     }
     while let Some(cname) = worklist.pop() {
         if !reachable.insert(cname.clone()) {

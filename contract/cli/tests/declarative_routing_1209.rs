@@ -233,3 +233,107 @@ component NotFound
         "expected undeclared guard target error, got: {err}"
     );
 }
+
+/// A style only a component the outlet adds (`shell=`, `pending=`, `empty=`) applies keeps its
+/// reduced-motion rows, which read the viewport (LLP 1223.001 D2).
+#[test]
+fn components_the_outlet_adds_keep_reduced_motion_rows() {
+    let shell = r#"
+routes nav shell=Calm:
+  home "/" Home
+  notfound Missing
+
+component App:
+  view:
+    column:
+      outlet
+
+component Calm:
+  slot
+  view:
+    column(class=Still):
+      children
+"#;
+    let pending = r#"
+type Session = {
+  signedIn: bool,
+}
+
+source getSession() -> Session:
+  url "https://notes.example/session"
+
+routes nav pending=Calm:
+  home "/" Home:
+    detail "/detail" Detail:
+      when canEnter else redirect login
+  login "/login" Login
+  notfound Missing
+
+component App:
+  resource session = getSession() as shape Session else empty()
+  derive canEnter = session.signedIn
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+
+component Calm:
+  view:
+    column(class=Still):
+      text "Checking"
+
+component Detail:
+  view:
+    text "Detail"
+
+component Login:
+  view:
+    text "Login"
+"#;
+    let empty = r#"
+routes nav:
+  home "/" split Home width=240 minWidth=600 empty=Calm:
+    detail "/detail" Detail
+  notfound Missing
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+
+component Calm:
+  view:
+    column(class=Still):
+      text "Choose one"
+
+component Detail:
+  view:
+    text "Detail"
+"#;
+    let common = r#"
+component Home:
+  view:
+    text "Home"
+
+component Missing:
+  view:
+    text "Missing"
+
+style Still:
+  opacity=0.5
+  when env.reducedMotion:
+    opacity=1
+"#;
+    let dropped: Vec<&str> = [("shell", shell), ("pending", pending), ("empty", empty)]
+        .into_iter()
+        .filter(|(field, src)| {
+            let plan = contract::compile(&format!("{src}{common}"))
+                .unwrap_or_else(|e| panic!("{field}: {e}"));
+            !plan
+                .resources
+                .iter()
+                .any(|res| &plan.strings[res.source.0 as usize] == "exactViewport")
+        })
+        .map(|(field, _)| field)
+        .collect();
+    assert!(dropped.is_empty(), "rows dropped under {dropped:?}");
+}
