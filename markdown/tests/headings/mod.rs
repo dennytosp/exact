@@ -29,6 +29,18 @@ fn a_heading_takes_up_to_three_spaces_of_indent() {
 }
 
 #[test]
+fn toggling_an_empty_heading_preserves_the_indent_and_crlf() {
+    let source = "   ##\r\nnext";
+    assert_eq!(
+        kinds(source),
+        [ParagraphKind::Heading(2), ParagraphKind::Body]
+    );
+    assert_eq!(hidden(source, None), ["   ##"]);
+    assert_eq!(run("   |\r\nnext", Command::Heading(2)), "   ## |\r\nnext");
+    assert_eq!(run("   ##|\r\nnext", Command::Heading(2)), "   |\r\nnext");
+}
+
+#[test]
 fn a_tab_after_a_headings_hashes_opens_it() {
     let source = "#\tfoo\n\n## \tbar";
     assert_eq!(
