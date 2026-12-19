@@ -244,6 +244,11 @@ font = "12px serif font"
 ? font => 12px "a inherit", "default b"
 
 ## font keeps named faces distinct from generic families
+font = "12px serif"
+font = "12px 'serif'"
+? font => 12px "serif"
+font = "12px serif"
+? font => 12px serif
 font = "12px 'serif', SERIF, 'math', 'sans-serif', UI-SERIF, 'revert-rule', -WEBKIT-BODY"
 ? font => 12px "serif", serif, "math", "sans-serif", UI-SERIF, "revert-rule", -webkit-body
 save()

@@ -14,6 +14,7 @@
 //! the web; the replayer draws with the same engine, so what was measured is
 //! what is drawn.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::str::Chars;
 
@@ -132,19 +133,23 @@ pub struct Font {
 impl Default for Font {
     /// `10px sans-serif`.
     fn default() -> Self {
+        Self::with_families(vec!["sans-serif".into()])
+    }
+}
+
+impl Font {
+    fn with_families(families: Vec<String>) -> Self {
         Font {
             style: 0,
             weight: 400,
             stretch: 100.0,
             caps: 0,
-            size: 10.0,
-            families: vec!["sans-serif".into()],
+            size: BASE_SIZE,
+            families,
             quoted_generics: Vec::new(),
         }
     }
-}
 
-impl Font {
     /// Chrome's serialisation: `[italic] [weight] [small-caps] <size>px
     /// <families>`, `bold` for 700, nothing for the defaults and for
     /// `fontStretch` (Chrome omits it).
@@ -244,8 +249,8 @@ fn escape(chars: &mut Chars<'_>) -> char {
         .unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
-/// A CSS string or one identifier of an unquoted name.
-fn word_value(word: &str) -> Option<String> {
+/// Append a CSS string or one identifier of an unquoted name.
+fn push_word(out: &mut String, word: &str) -> Option<()> {
     let mut chars = word.chars();
     let quote = if word.starts_with(['"', '\'']) {
         chars.next()
@@ -254,7 +259,6 @@ fn word_value(word: &str) -> Option<String> {
     } else {
         return None;
     };
-    let mut out = String::with_capacity(word.len());
     while let Some(c) = chars.next() {
         match c {
             '\\' if quote.is_some() && chars.as_str().is_empty() => break,
@@ -268,11 +272,11 @@ fn word_value(word: &str) -> Option<String> {
             _ => return None,
         }
     }
-    Some(out)
+    Some(())
 }
 
 fn tokens(mut s: &str) -> Option<Vec<&str>> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(8);
     while !s.is_empty() {
         if let Some(comment) = s.strip_prefix("/*") {
             s = comment.split_once("*/").map_or("", |(_, tail)| tail);
@@ -319,9 +323,14 @@ fn tokens(mut s: &str) -> Option<Vec<&str>> {
     Some(out)
 }
 
+fn strip_suffix_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = s.len().checked_sub(suffix.len())?;
+    let (number, unit) = s.split_at_checked(split)?;
+    unit.eq_ignore_ascii_case(suffix).then_some(number)
+}
+
 /// A CSS length in px, with relative units against [`BASE_SIZE`].
 pub fn length_px(t: &str, allow_percent: bool) -> Option<f64> {
-    let t = t.to_ascii_lowercase();
     let units: [(&str, f64); 11] = [
         ("px", 1.0),
         ("pt", 4.0 / 3.0),
@@ -341,7 +350,7 @@ pub fn length_px(t: &str, allow_percent: bool) -> Option<f64> {
         }
     }
     for (u, per) in units {
-        if let Some(n) = t.strip_suffix(u) {
+        if let Some(n) = strip_suffix_ci(t, u) {
             // `rem` before `em`: the order above.
             return num(n).map(|v| v * per);
         }
@@ -363,18 +372,25 @@ fn num(t: &str) -> Option<f64> {
 }
 
 fn font_size(t: &str) -> Option<f64> {
-    let keyword = match t.to_ascii_lowercase().as_str() {
-        "xx-small" => Some(9.0),
-        "x-small" => Some(10.0),
-        "small" => Some(13.0),
-        "medium" => Some(16.0),
-        "large" => Some(18.0),
-        "x-large" => Some(24.0),
-        "xx-large" => Some(32.0),
-        "xxx-large" => Some(48.0),
-        "larger" => Some(BASE_SIZE * 1.2),
-        "smaller" => Some(BASE_SIZE / 1.2),
-        _ => None,
+    const KEYWORDS: [(&str, f64); 10] = [
+        ("xx-small", 9.0),
+        ("x-small", 10.0),
+        ("small", 13.0),
+        ("medium", 16.0),
+        ("large", 18.0),
+        ("x-large", 24.0),
+        ("xx-large", 32.0),
+        ("xxx-large", 48.0),
+        ("larger", BASE_SIZE * 1.2),
+        ("smaller", BASE_SIZE / 1.2),
+    ];
+    let keyword = if t.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+        KEYWORDS
+            .iter()
+            .find(|(k, _)| t.eq_ignore_ascii_case(k))
+            .map(|(_, v)| *v)
+    } else {
+        None
     };
     let v = keyword.or_else(|| length_px(t, true))?;
     (v >= 0.0).then_some(v)
@@ -382,31 +398,34 @@ fn font_size(t: &str) -> Option<f64> {
 
 fn families(toks: &[&str], font: &mut Font) -> Option<()> {
     for words in toks.split(|&t| t == ",") {
-        let first = words.first()?;
-        let mut name = word_value(first)?;
-        let lower = name.to_ascii_lowercase();
-        let generic = GENERIC_KEYWORDS.contains(&lower.as_str());
+        let (first, rest) = words.split_first()?;
+        let len = first.len() + rest.iter().map(|w| 1 + w.len()).sum::<usize>();
+        let mut name = String::with_capacity(len);
+        push_word(&mut name, first)?;
+        let generic = GENERIC_KEYWORDS
+            .iter()
+            .any(|kw| name.eq_ignore_ascii_case(kw));
         if first.starts_with(['"', '\'']) {
-            if words.len() != 1 {
+            if !rest.is_empty() {
                 return None;
             }
             if generic {
                 font.quoted_generics.push(font.families.len());
             }
-        } else if generic || lower == "-webkit-body" {
-            if words.len() != 1 {
+        } else if generic || name.eq_ignore_ascii_case("-webkit-body") {
+            if !rest.is_empty() {
                 return None;
             }
-            name = lower;
-        } else if words.len() == 1 && RESERVED.contains(&lower.as_str()) {
+            name.make_ascii_lowercase();
+        } else if rest.is_empty() && RESERVED.iter().any(|kw| name.eq_ignore_ascii_case(kw)) {
             return None;
         } else {
-            for word in &words[1..] {
+            for word in rest {
                 if word.starts_with(['"', '\'']) {
                     return None;
                 }
                 name.push(' ');
-                name.push_str(&word_value(word)?);
+                push_word(&mut name, word)?;
             }
         }
         font.families.push(name);
@@ -429,30 +448,27 @@ pub fn parse(input: &str) -> Option<Font> {
         input
     };
     let toks = tokens(input)?;
-    let mut font = Font {
-        families: Vec::new(),
-        ..Font::default()
-    };
+    let mut font = Font::with_families(Vec::with_capacity(2));
     let (mut style, mut variant, mut weight, mut stretch) = (false, false, false, false);
     let mut i = 0;
     // Up to four optional properties, in any order, each at most once.
     while i < toks.len() && i < 4 {
-        let t = toks[i].to_ascii_lowercase();
-        if t == "normal" {
+        let t = toks[i];
+        if t.eq_ignore_ascii_case("normal") {
             i += 1;
             continue;
         }
-        if !style && (t == "italic" || t == "oblique") {
+        if !style && (t.eq_ignore_ascii_case("italic") || t.eq_ignore_ascii_case("oblique")) {
             style = true;
-            font.style = if t == "italic" { 1 } else { 2 };
+            let is_italic = t.eq_ignore_ascii_case("italic");
+            font.style = if is_italic { 1 } else { 2 };
             i += 1;
             // `oblique <angle>`.
-            if t == "oblique" {
-                if let Some(next) = toks.get(i) {
-                    let n = next.to_ascii_lowercase();
+            if !is_italic {
+                if let Some(&next) = toks.get(i) {
                     if ["deg", "grad", "rad", "turn"]
                         .iter()
-                        .any(|u| n.strip_suffix(u).and_then(num).is_some())
+                        .any(|u| strip_suffix_ci(next, u).and_then(num).is_some())
                     {
                         i += 1;
                     }
@@ -460,19 +476,21 @@ pub fn parse(input: &str) -> Option<Font> {
             }
             continue;
         }
-        if !variant && t == "small-caps" {
+        if !variant && t.eq_ignore_ascii_case("small-caps") {
             variant = true;
             font.caps = 1;
             i += 1;
             continue;
         }
         if !weight {
-            let w = match t.as_str() {
-                "bold" | "bolder" => Some(700),
-                "lighter" => Some(100),
-                _ => num(&t)
+            let w = if t.eq_ignore_ascii_case("bold") || t.eq_ignore_ascii_case("bolder") {
+                Some(700)
+            } else if t.eq_ignore_ascii_case("lighter") {
+                Some(100)
+            } else {
+                num(t)
                     .filter(|v| (1.0..=1000.0).contains(v) && !t.contains(['e', 'E']))
-                    .map(|v| v.round() as u16),
+                    .map(|v| v.round() as u16)
             };
             if let Some(w) = w {
                 weight = true;
@@ -482,7 +500,7 @@ pub fn parse(input: &str) -> Option<Font> {
             }
         }
         if !stretch {
-            if let Some((_, pct)) = STRETCH.iter().find(|(k, _)| *k == t) {
+            if let Some((_, pct)) = STRETCH.iter().find(|(k, _)| t.eq_ignore_ascii_case(k)) {
                 stretch = true;
                 font.stretch = *pct;
                 i += 1;
@@ -491,12 +509,12 @@ pub fn parse(input: &str) -> Option<Font> {
         }
         break;
     }
-    font.size = font_size(toks.get(i)?)?.min(MAX_SIZE);
+    font.size = font_size(*toks.get(i)?)?.min(MAX_SIZE);
     i += 1;
-    if toks.get(i) == Some(&"/") {
-        let lh = toks.get(i + 1)?;
-        let lower = lh.to_ascii_lowercase();
-        if lower != "normal" && num(&lower).is_none() && length_px(&lower, true).is_none() {
+    if toks.get(i).copied() == Some("/") {
+        let &lh = toks.get(i + 1)?;
+        if !lh.eq_ignore_ascii_case("normal") && num(lh).is_none() && length_px(lh, true).is_none()
+        {
             return None;
         }
         i += 2;
@@ -697,18 +715,29 @@ pub fn metrics(raw: &RawMetrics, align: u8, baseline: u8, rtl: bool) -> TextMetr
     }
 }
 
+/// The spec's text preparation, borrowing when no ASCII whitespace needs rewriting.
+pub(crate) fn prepare_cow(text: &str) -> Cow<'_, str> {
+    if !text
+        .bytes()
+        .any(|b| matches!(b, b'\t' | b'\n' | 0x0c | b'\r'))
+    {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(prepare(text))
+}
+
 /// The spec's text preparation: every ASCII whitespace character becomes a
 /// space, and nothing collapses.
 pub fn prepare(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if matches!(c, '\t' | '\n' | '\u{c}' | '\r') {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        out.push(if matches!(c, '\t' | '\n' | '\u{c}' | '\r') {
+            ' '
+        } else {
+            c
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -744,6 +773,8 @@ mod tests {
         );
         assert_eq!(s("12px"), None);
         assert_eq!(s("bad"), None);
+        assert_eq!(s("大 serif"), None);
+        assert_eq!(s("12px 'serif'大"), None);
         assert_eq!(s("100 12px a").as_deref(), Some("100 12px a"));
         assert_eq!(s("x-small serif").as_deref(), Some("10px serif"));
         assert_eq!(s("12.5px a").as_deref(), Some("12.5px a"));
