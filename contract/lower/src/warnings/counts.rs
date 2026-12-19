@@ -15,7 +15,7 @@ use contract_syntax::{BinOp, Expr, Node, Span, Stmt, TemplatePart, UnOp};
 use contract_types::{infer, Checked, Ref, Scope, Shapes, Ty};
 use std::collections::BTreeSet;
 
-/// Plurals that do not end in `s`.
+/// Plurals whose singular [`plural_after`]'s endings do not give.
 const IRREGULAR: &[(&str, &str)] = &[
     ("people", "person"),
     ("children", "child"),
@@ -25,6 +25,14 @@ const IRREGULAR: &[(&str, &str)] = &[
     ("teeth", "tooth"),
     ("mice", "mouse"),
     ("geese", "goose"),
+    ("movies", "movie"),
+    ("cookies", "cookie"),
+    ("calories", "calorie"),
+    ("lives", "life"),
+    ("sizes", "size"),
+    ("prizes", "prize"),
+    ("quizzes", "quiz"),
+    ("bonuses", "bonus"),
 ];
 
 /// Words ending in `s` that are not a plural noun after a number, and the

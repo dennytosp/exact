@@ -923,13 +923,28 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         assert_eq!(warned(&src).len(), 1, "{src}");
         assert_eq!(warned(&src)[0].0, COUNT_PLURAL, "{src}");
     }
-    let (_, warnings) = contract::compile_warned(&counted("text `${total} people`", ""));
-    assert!(
-        warnings[0]
-            .message
-            .contains("`${n} ${n == 1 ? \"person\" : \"people\"}`"),
-        "{warnings:?}"
-    );
+    for (many, one) in [
+        ("people", "person"),
+        ("movies", "movie"),
+        ("cookies", "cookie"),
+        ("calories", "calorie"),
+        ("lives", "life"),
+        ("sizes", "size"),
+        ("prizes", "prize"),
+        ("quizzes", "quiz"),
+        ("bonuses", "bonus"),
+        ("entries", "entry"),
+        ("boxes", "box"),
+    ] {
+        let src = counted(&format!("text `${{total}} {many}`"), "");
+        let (_, warnings) = contract::compile_warned(&src);
+        assert!(
+            warnings[0]
+                .message
+                .contains(&format!("`${{n}} ${{n == 1 ? \"{one}\" : \"{many}\"}}`")),
+            "{warnings:?}"
+        );
+    }
     let toast = counted("text name", "").replace(
         "  view\n",
         "  action add\n    let n = total + 1\n    name = `${n} entries saved`\n  view\n",
