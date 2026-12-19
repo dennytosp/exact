@@ -28,6 +28,22 @@ fn boot(src: &str) -> Runner<NoData> {
     .unwrap()
 }
 
+/// `normal` undoes the spacing a text would inherit.
+#[test]
+fn letter_spacing_normal_compiles_to_no_added_space() {
+    let r = boot(concat!(
+        "component App\n  view\n    column letter-spacing=\"0.1em\"\n",
+        "      text \"a\" testId=\"reset\" letter-spacing=\"normal\"\n",
+    ));
+    let k = r.kernel();
+    let node = k.node_by_key(k.find_by_test_id("reset")[0]).unwrap();
+    assert_eq!(node.style.letter_spacing, 0.0);
+    assert!(node
+        .style
+        .mask
+        .has(exact_kernel_style::StyleId::LetterSpacing));
+}
+
 #[test]
 fn hyphens_none_carries_no_soft_hyphen_break_and_inherits() {
     let r = boot(concat!(
