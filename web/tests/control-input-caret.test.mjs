@@ -186,3 +186,59 @@ test('ordinary.rs and control.rs do not restrict caret preservation to textarea 
   // text.rs links the caret-preserving writer for single-line text controls as well.
   expect(textRs).toContain('textarea.js');
 });
+
+// The styled Markdown field over a plain element. It has no reader here, so its one run is its source.
+function makeStyledEditor(maxLength, value) {
+  const handlers = new Map();
+  const attributes = new Map([['maxlength', String(maxLength)], ['data-exact-editor', '']]);
+  const element = () => ({
+    style: {},
+    textContent: '',
+    isConnected: true,
+    setAttribute: (name, text) => attributes.set(name, text),
+    getAttribute: (name) => attributes.get(name) ?? null,
+    hasAttribute: (name) => attributes.has(name),
+    append(node) { this.firstChild = node; },
+    addEventListener: (type, run) => handlers.set(type, [...(handlers.get(type) ?? []), run]),
+    dispatchEvent(event) { for (const run of handlers.get(event.type) ?? []) run(event); },
+    replaceChildren(...nodes) { this.textContent = nodes.map((n) => n.firstChild?.data ?? '').join(''); },
+  });
+  const document = {
+    activeElement: null,
+    createElement: () => Object.assign(element(), { contentEditable: 'plaintext-only' }),
+    createTextNode: (data) => ({ data }),
+    createRange: () => ({ setStart() {}, setEnd() {} }),
+    getSelection: () => null,
+    addEventListener() {},
+  };
+  const sources = ['editor.js', 'styled_editor.js'].map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8'));
+  const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'liveReader',
+    `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, undefined);
+  const field = styledEditor();
+  field.focus = () => { document.activeElement = field; };
+  field.value = value;
+  return {
+    field,
+    // The browser edits the visible text before it reports the input.
+    edit(text) {
+      field.textContent = text;
+      for (const run of handlers.get('input')) run({ isTrusted: true, inputType: 'deleteContentBackward' });
+      return field.value;
+    },
+    command(text) {
+      replaceEditor(field, text, [0, 0], 0, field.value.length);
+      return field.value;
+    },
+  };
+}
+
+test('a styled Markdown field over its maxlength can be shortened and cannot grow', () => {
+  const { field, edit, command } = makeStyledEditor(5, 'hello world');
+  expect(edit('hello worldx')).toBe('hello world');
+  expect(field.textContent).toBe('hello world');
+  expect(edit('hello worl')).toBe('hello worl');
+  expect(command('hello wor!!')).toBe('hello worl');
+  expect(command('hello wo')).toBe('hello wo');
+  expect(edit('hello')).toBe('hello');
+  expect(edit('hello!')).toBe('hello');
+});
