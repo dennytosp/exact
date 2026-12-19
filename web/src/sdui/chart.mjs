@@ -140,15 +140,18 @@ export function mountChart(doc, host, spec) {
       }
     } else if (mark === 4) {
       const tot = pts.reduce((a, p) => a + M.max(0, p.y), 0) || 1;
-      const cx = w / 2, cy = h / 2, r = M.max(M.min(pw, ph) / 2, 1);
+      const cx = w / 2, cy = h / 2, r = M.min(pw, ph) / 2;
+      const at = (a) => `${f2(cx + r * M.cos(a))} ${f2(cy + r * M.sin(a))}`;
+      const arc = `A${f2(r)} ${f2(r)} 0 0 1 `;
       let ang = -M.PI / 2;
       for (let i = 0; i < pts.length; i++) {
-        const sw = (M.max(0, pts[i].y) / tot) * M.PI * 2;
+        const sw = M.max(0, pts[i].y) / tot * M.PI * 2;
         if (sw <= 1e-5) continue;
-        const m = ang + sw / 2, at = (a) => `${f2(cx + r * M.cos(a))} ${f2(cy + r * M.sin(a))}`;
-        // SVG omits an arc whose endpoints are equal, so a full slice takes two.
-        const arc = (a) => `A${f2(r)} ${f2(r)} 0 0 1 ${at(a)}`;
-        const d = `M${cx} ${cy}L${at(ang)}${arc(m)}${arc(ang + sw)}Z`;
+        const m = ang + sw / 2;
+        let d = `M${cx} ${cy}L${at(ang)}`;
+        // Split large slices because SVG omits an arc whose rounded endpoints coincide.
+        if (sw > M.PI) d += arc + at(m);
+        d += arc + at(ang + sw) + "Z";
         ac(plot, cs("path", { d, fill: PALETTE[i % PALETTE.length] }));
         targets.push({ x: cx + r * 0.65 * M.cos(m), y: cy + r * 0.65 * M.sin(m), i, label: `${pts[i].x}: ${fmt(pts[i].y)}` });
         ang += sw;

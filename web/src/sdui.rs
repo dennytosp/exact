@@ -266,6 +266,7 @@ console.log("OK");
     #[test]
     fn seeded_web_chart_enforces_hardened_svg_defs_namespacing_and_scrub() {
         let script = r#"
+import assert from "node:assert/strict";
 import { createSafeSvg, mountChart, svgDefId, svgLocalRef } from "./web/src/sdui/chart.mjs";
 
 function makeMockDoc() {
@@ -307,14 +308,20 @@ const hit = mounted.scrubAt(160);
 if (!hit || hit.i < 10 || hit.i > 20) throw new Error(`Unexpected scrub target: ${JSON.stringify(hit)}`);
 if (!mounted.callout.textContent) throw new Error("Scrub callout did not update native text node");
 
-// SVG omits an arc whose endpoints are equal, so a slice that is the whole pie needs more than one.
-const pie = mountChart(doc, doc.createElement("div"), { arenaId: 43, mark: 4, points: [{ x: 1, y: 100 }, { x: 2, y: 0 }], width: 200, height: 100 });
-const paths = (n) => [...(n.tag === "path" ? [n.attrs.d] : []), ...n.children.flatMap(paths)];
-const [slice, ...rest] = paths(pie.svg);
-const rim = [...slice.matchAll(/[LA][^LAZ]*/g)].map(([s]) => s.slice(1).trim().split(" ").slice(-2).join(" "));
-if (rest.length || rim.length < 3 || rim[0] !== rim.at(-1) || rim.some((p, i) => p === rim[i + 1])) {
-  throw new Error(`Full pie slice is not a drawn circle: ${slice}`);
+const pie = mountChart(doc, doc.createElement("div"), { arenaId: 43, mark: 4, width: 200, height: 100 });
+const paths = (n) => n.tag === "path" ? [n.attrs.d] : n.children.flatMap(paths);
+const topToBottom = "M100 50L100.00 8.00A42.00 42.00 0 0 1 100.00 92.00";
+const bottomToTop = "A42.00 42.00 0 0 1 100.00 8.00";
+// At radius 42, adding 0.001 beside 100 moves the end of the larger slice
+// by less than 0.005. It rounds back to the start.
+for (const other of [0, 0.001]) {
+  pie.update([{ x: 1, y: 100 }, { x: 2, y: other }]);
+  const slices = paths(pie.svg);
+  assert.equal(slices.length, other === 0 ? 1 : 2);
+  assert.equal(slices[0], topToBottom + bottomToTop + "Z");
 }
+pie.update([{ x: 1, y: 100 }, { x: 2, y: 100 }]);
+assert.equal(paths(pie.svg)[0], topToBottom + "Z");
 console.log("OK");
 "#;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
