@@ -51,17 +51,19 @@ function instantiateHover() {
   };
 }
 
-// A scroller that keeps the CSSOM View rule under test: each scroll cancels the smooth scroll in
-// progress, so only the last smooth destination is reached.
+// CSSOM View cancels a pending smooth scroll when another scroll starts.
 function instantiateReveal(scrollBehavior = 'auto') {
-  let destination = null;
+  let pending;
   const node = { scrollTop: 0 };
   function scroll(top, behavior = 'auto') {
-    destination = null;
-    if ((behavior === 'auto' ? scrollBehavior : behavior) === 'smooth') destination = top;
-    else node.scrollTop = top;
+    const smooth = (behavior === 'auto' ? scrollBehavior : behavior) === 'smooth';
+    pending = smooth ? top : null;
+    if (!smooth) node.scrollTop = top;
   }
-  node.scrollBy = (x, y) => (typeof x === 'object' ? scroll(node.scrollTop + x.top, x.behavior) : scroll(node.scrollTop + y));
+  node.scrollBy = (x, y) => {
+    if (typeof x === 'object') scroll(node.scrollTop + x.top, x.behavior);
+    else scroll(node.scrollTop + y);
+  };
   node.children = Array.from({ length: 100 }, (_, i) => ({
     dataset: { k: `n1[[2,"${i}:0"]]` },
     scrollIntoView: ({ behavior }) => scroll(i * 50, behavior),
@@ -70,18 +72,22 @@ function instantiateReveal(scrollBehavior = 'auto') {
   const seek = new Function('focusById', `${source}\nreturn seek;`)((id, key, run) => run(node));
   return (behavior, offset) => {
     node.scrollTop = 0;
+    pending = null;
     seek(['list', 40, 'start', null, behavior, null, offset]);
-    return destination ?? node.scrollTop;
+    return { top: node.scrollTop, pending };
   };
 }
 
-test('a row reveal with an offset ends at the offset into the row, whatever its scroll behavior', () => {
+test('a row reveal jumps to the signed offset and preserves smooth scrolling for zero or omitted offsets', () => {
   const reveal = instantiateReveal();
-  expect(reveal('instant', 7)).toBe(2007);
-  expect(reveal('smooth', null)).toBe(2000);
-  expect(reveal('smooth', 7)).toBe(2007);
-  expect(reveal('smooth', -7)).toBe(1993);
-  expect(instantiateReveal('smooth')(null, 7)).toBe(2007);
+  expect(reveal('instant', 7)).toEqual({ top: 2007, pending: null });
+  expect(reveal('smooth', 7)).toEqual({ top: 2007, pending: null });
+  expect(reveal('smooth', -7)).toEqual({ top: 1993, pending: null });
+  expect(reveal('smooth', 0)).toEqual({ top: 0, pending: 2000 });
+  expect(reveal('smooth', null)).toEqual({ top: 0, pending: 2000 });
+  const cssSmooth = instantiateReveal('smooth');
+  expect(cssSmooth(null, 7)).toEqual({ top: 2007, pending: null });
+  expect(cssSmooth(null, null)).toEqual({ top: 0, pending: 2000 });
 });
 
 test('leaving a nested hover also closes the child', () => {
