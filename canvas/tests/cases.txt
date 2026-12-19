@@ -163,7 +163,7 @@ globalCompositeOperation = "xor"
 ellipse(50, 50, 0, 20, 0, 0, 6.283185307179586)
 stroke()
 beginPath()
-ellipse(50, 50, 20, 0, 0.5, 0, 6.283185307179586, true)
+ellipse(50, 50, 20, 0, 0.5, 0.3, -6.283185307179586, true)
 ellipse(50, 50, 0, 20, 0, 0.3, 4, false)
 ellipse(50, 50, 0, 0, 0, 0, 3)
 stroke()
