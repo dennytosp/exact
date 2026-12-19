@@ -14,6 +14,24 @@ impl StyledPlatform for Cell {
     }
 }
 
+fn open_terminal(source: &str) -> CoreEngine {
+    let plan = contract::compile(source).unwrap();
+    let mut engine: CoreEngine = CoreEngine::open_terminal(
+        plan,
+        1,
+        Box::new(Cell),
+        Viewport {
+            width: 640.,
+            height: 384.,
+            font: 16.,
+        },
+        exact_core_link::terminal(),
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    engine
+}
+
 #[test]
 fn terminal_companion_emits_paint_opacity_and_boots_typography_with_grid() {
     let source = "\
@@ -32,20 +50,7 @@ component App
         view z-index=(lift ? 2 : 1)
           text \"static\"
 ";
-    let plan = contract::compile(source).unwrap();
-    let mut engine: CoreEngine = CoreEngine::open_terminal(
-        plan,
-        1,
-        Box::new(Cell),
-        Viewport {
-            width: 640.,
-            height: 384.,
-            font: 16.,
-        },
-        exact_core_link::terminal(),
-    )
-    .unwrap();
-    engine.open("/").unwrap();
+    let mut engine = open_terminal(source);
     let (rev1, comp1) = engine.take_revision_with_terminal(None).unwrap().unwrap();
     let dim1 = comp1
         .nodes
@@ -105,29 +110,19 @@ component App
 #[test]
 fn a_terminal_key_supplies_the_keyboard_event_an_action_declares() {
     use exact_engine_api::{Answered, Question};
-    let source = "\
-component App
-  state last = \"\"
-  action onKey(k: string, e: KeyboardEvent)
-    last = k + \"[\" + e.key + \"]\" + (e.ctrlKey ? \" control\" : \"\") + (e.shiftKey ? \" shift\" : \"\")
-  view
-    column keydown=onKey
-      text last testId=\"last\"
-";
-    let plan = contract::compile(source).unwrap();
-    let mut engine: CoreEngine = CoreEngine::open_terminal(
-        plan,
-        1,
-        Box::new(Cell),
-        Viewport {
-            width: 640.,
-            height: 384.,
-            font: 16.,
-        },
-        exact_core_link::terminal(),
-    )
-    .unwrap();
-    engine.open("/").unwrap();
+    let source = r#"component App:
+  state last = ""
+  action onKey(label: string, k: string, e: KeyboardEvent):
+    if k != "Tab":
+      let ctrlShift = (e.ctrlKey ? " control" : "") + (e.shiftKey ? " shift" : "")
+      let altMeta = (e.altKey ? " alt" : "") + (e.metaKey ? " meta" : "")
+      let detail = e.code + (e.repeat || e.isComposing ? " unexpected" : "")
+      last = label + k + "[" + e.key + "]" + ctrlShift + altMeta + detail
+  view:
+    column keydown=onKey("key "):
+      text last testId="last"
+"#;
+    let mut engine = open_terminal(source);
     let find = Question::Find {
         test_id: "last".into(),
     };
@@ -135,17 +130,26 @@ component App
         panic!("the text must be mounted");
     };
     for (chord, expected) in [
-        ("a", "a[a]"),
-        ("Control+c", "Control+c[c] control"),
-        ("Shift+Tab", "Shift+Tab[Tab] shift"),
-        ("Space", "Space[ ]"),
+        ("a", "key a[a]"),
+        ("Control+c", "key Control+c[c] control"),
+        ("Shift+Tab", "key Shift+Tab[Tab] shift"),
+        ("Space", "key Space[ ]"),
+        ("Control+Space", "key Control+Space[ ] control"),
+        ("Control++", "key Control++[+] control"),
+        ("Alt+Meta+x", "key Alt+Meta+x[x] alt meta"),
+        ("\n", "key \n[\n]"),
     ] {
-        assert_eq!(engine.dispatch_terminal_key(None, None, chord), Ok(true));
+        assert_eq!(
+            engine.dispatch_terminal_key(None, None, chord),
+            Ok(true),
+            "{chord:?}"
+        );
         assert_eq!(
             engine.sync(Question::Text { node }),
             Ok(Answered::Texts(vec![expected.into()]))
         );
     }
+    assert_eq!(engine.dispatch_terminal_key(None, None, "Tab"), Ok(false));
 }
 
 #[test]
