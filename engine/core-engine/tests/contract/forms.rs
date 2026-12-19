@@ -90,7 +90,7 @@ fn control_edits_supply_the_input_event() {
   view:
     column:
       input type="checkbox" checked=done change=flip aria-label="Done"
-      input type="checkbox" switch checked=news value="weekly" input=subscribe aria-label="News"
+      input type="checkbox" switch checked=news value=(news ? "weekly" : "") input=subscribe aria-label="News"
       input type="range" min=0 max=50 step=5 value=level change=slide aria-label="Level"
       select value=size change=fit aria-label="Size":
         option "Small" value="s"
@@ -114,6 +114,7 @@ fn control_edits_supply_the_input_event() {
     for (node, edit, expected) in [
         (done, ControlEdit::Toggle, "on on none"),
         (news, ControlEdit::Toggle, "weekly off none"),
+        (news, ControlEdit::Toggle, " on none"),
         (level, slide, "15 off none"),
     ] {
         assert!(engine.edit_control(node, edit).unwrap());

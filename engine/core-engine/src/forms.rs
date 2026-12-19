@@ -16,22 +16,9 @@ where
     ) -> Option<(Value, Value)> {
         let session = self.session.as_ref()?;
         let node_kind = self.view.sites.site(session.core(), id).map(|(k, _)| k);
-        let (payload, raw_str) = crate::input::controls::payload(node_kind, value, || {
+        crate::input::controls::control_args(node_kind, value, || {
             session.reader().get(id).map(|row| row.properties)
-        })?;
-        // As in HTML, the event's `value` on a checkbox is the authored one, not its state.
-        let (text, checked) = match payload {
-            Value::Bool(checked) => {
-                use exact_core::scene_delta::StringProperty;
-                let props = session.reader().get(id).map(|row| row.properties);
-                let authored = props.and_then(|p| p.owned(StringProperty::Value).ok().flatten());
-                (authored.unwrap_or_else(|| "on".into()), checked)
-            }
-            _ => (raw_str, false),
-        };
-        let text = Value::str(&text);
-        let record = exact_core_plan::input_record(&text, checked, [0, 0], "none", "", None);
-        Some((payload, record))
+        })
     }
 }
 
