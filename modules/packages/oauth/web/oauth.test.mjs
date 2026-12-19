@@ -69,6 +69,23 @@ describe("@exact/oauth web adapter", () => {
     await expect(session.refresh()).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
   });
 
+  test("signOut revokes the access token of a login that has no refresh token", async () => {
+    const revoked = [];
+    const session = createOAuthSession({
+      transport: {
+        async signIn({ state }) {
+          return { accessToken: "at-1", returnedState: state };
+        },
+        async revoke({ token }) {
+          revoked.push(token);
+        },
+      },
+    });
+    await session.signIn({ issuer: "https://idp.exact.example" });
+    await session.signOut();
+    expect(revoked).toEqual(["at-1"]);
+  });
+
   test("seeded: in-flight refresh completing after signOut CANNOT resurrect credentials (authEpoch fence)", async () => {
     let releaseSlowRefresh;
     const session = createOAuthSession({
