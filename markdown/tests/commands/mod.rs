@@ -153,15 +153,10 @@ fn return_replaces_a_selection_through_an_inline_edge() {
         ("- **bold|*|*", "- **bold**\n- |"),
         ("- **bol|d*|*", "- **bol**\n- |"),
         ("- *|*b|old**", "- \n- **|old**"),
+        ("- 🎵 [*|*|bold**](u)", "- 🎵 \n- |[**bold**](u)"),
+        ("- [word](ex|amp|le)", "- [word](example)\n- |"),
     ] {
         assert_eq!(run(before, Command::Newline), after, "{before}");
-    }
-    // A host applies each replacement as a forward range.
-    for (start, end) in [(3, 4), (8, 9)] {
-        let edit = edit("- **bold**", Range::new(start, end), Command::Newline);
-        for (range, _) in &edit.replacements {
-            assert!(range.start <= range.end, "{start}..{end}: {range:?}");
-        }
     }
 }
 
@@ -211,6 +206,10 @@ pub(super) fn run(marked: &str, command: Command) -> String {
         start + marked[first + 1..first + 1 + r].encode_utf16().count() as u32
     });
     let edit = edit(&source, Range::new(start, end), command);
+    // A native editor rejects reversed ranges even if apply can clamp them.
+    for (range, _) in &edit.replacements {
+        assert!(range.start <= range.end, "{marked}: {range:?}");
+    }
     let after = edit.apply(&source);
     let units: Vec<u16> = after.encode_utf16().collect();
     let cut = |a: u32, b: u32| String::from_utf16(&units[a as usize..b as usize]).unwrap();

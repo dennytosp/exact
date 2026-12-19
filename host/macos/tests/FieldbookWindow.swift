@@ -461,7 +461,15 @@ extension ExactMacAppDelegate {
     editor.keyDown(with: enter)
     precondition(editor.string == marked + "\n", "empty item did not end the list")
     until { host.snapshot?.text(id) == editor.string }
-    editor.setSelectedRange(NSRange(location: saved.utf16.count, length: sample.utf16.count + 1))
+    editor.insertText("# **tide**", replacementRange: editor.selectedRange())
+    let heading = marked + "\n# "
+    let secondStar = heading.utf16.count + 1
+    editor.setSelectedRange(NSRange(location: secondStar, length: 1))
+    editor.keyDown(with: enter)
+    precondition(editor.string == heading + "\n**tide**", "Return split the bold delimiter")
+    precondition(editor.selectedRange() == NSRange(location: secondStar, length: 0))
+    until { host.snapshot?.text(id) == editor.string }
+    editor.setSelectedRange(NSRange(saved.utf16.count..<editor.string.utf16.count))
     editor.deleteBackward(nil)
     until { host.snapshot?.text(id) == saved }
     editor.setSelectedRange(NSRange(location: 0, length: 5))

@@ -53,7 +53,7 @@ func markdownEdit(_ storage: NSAttributedString, _ selected: NSRange, _ command:
     end = hi
   }
   let span = NSRange(start..<end)
-  if command == "newline", edits.count == 1, text.string == "\n" { return nil }
+  if command == "newline", edits.count == 1, span == selected, text.string == "\n" { return nil }
   guard 0 <= caret[0], caret[0] <= caret[1], caret[1] <= storage.length - span.length + text.length
   else { return nil }
   return (span, text, NSRange(caret[0]..<caret[1]))
