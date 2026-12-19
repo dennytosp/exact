@@ -1099,3 +1099,35 @@ component App:
         "type-match-nonexhaustive"
     );
 }
+
+/// A `sequence`'s gate, key and `play` options read a resource's outcome, each as the calls it
+/// stands for.
+#[test]
+fn a_sequence_reads_an_outcome() {
+    let app = |ok: &str, pending: &str, failed: &str| {
+        format!(
+            r#"
+type Song = {{
+  title: string,
+}}
+source load() -> Song:
+  url "https://songs.example/song"
+component App:
+  resource song = load() as shape Song else empty()
+  sequence groove when {ok} key=({pending}):
+    play([], bpm=({failed} ? 60 : 120))
+  view:
+    text song.title
+"#
+        )
+    };
+    let calls = contract::compile(&app(
+        "!pending(song) && !failed(song)",
+        "pending(song)",
+        "failed(song)",
+    ))
+    .unwrap();
+    let outcome = contract::compile(&app("song is Ok", "song is Pending", "song is Failed"))
+        .expect("a sequence reads an outcome");
+    assert_eq!(outcome.encode(), calls.encode());
+}
