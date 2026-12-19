@@ -9,7 +9,11 @@ mod host_session {
     use exact_delivery::{
         validate_origin_url, ActiveRelease, DeliveryBootstrap, Error, PriorTermination, ReleaseId,
     };
-    use exact_trust::{serialize_root, TrustError};
+    use exact_trust::{
+        encode_envelope, key_id, serialize_root, PublicKeyEntry, RootMetadata, SignatureEntry,
+        TrustError,
+    };
+    use ring::signature::{Ed25519KeyPair, KeyPair};
     use std::collections::BTreeMap;
 
     const PLAN: &[u8] = b"embedded plan";
@@ -327,6 +331,127 @@ mod host_session {
             .expect("a release after the rotation must install");
         drop(session);
         assert_eq!(launch(&fixture).active_release(), ActiveRelease::Staged(id));
+    }
+
+    #[test]
+    fn a_repeated_root_chain_admits_only_what_the_held_root_signed() {
+        let fixture = Fixture::new();
+        let mut session = launch(&fixture);
+        // Roots 2 to 18 as their publisher signs them. Root 3 expires five seconds from now.
+        let mut next = fixture.root.clone();
+        let roots: Vec<String> = (2..=18)
+            .map(|version| {
+                next.version = version;
+                next.expires_at = if version == 3 { NOW + 5 } else { NOW + 100 };
+                String::from_utf8(fixture.sign(&serialize_root(&next))).unwrap()
+            })
+            .collect();
+        let document = |sequence: u64, chain: &[String]| {
+            let plan = format!("v{sequence}");
+            let manifest = fixture.manifest(&[("main.plan", plan.as_bytes())]);
+            let signed = fixture.signed(sequence, &manifest);
+            let mut value: serde_json::Value = serde_json::from_slice(&metadata(&signed)).unwrap();
+            value["root_chain"] = chain.into();
+            serde_json::to_vec(&value).unwrap()
+        };
+        let intruder = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
+        let public_key: [u8; 32] = intruder.public_key().as_ref().try_into().unwrap();
+        let intruder_signs = |root: &RootMetadata| {
+            let payload = serialize_root(root);
+            let signature = SignatureEntry {
+                key_id: key_id(&public_key),
+                signature: intruder
+                    .sign(payload.as_bytes())
+                    .as_ref()
+                    .try_into()
+                    .unwrap(),
+            };
+            encode_envelope(&payload, &[signature])
+        };
+        // Root 2 without the embedded root's signature.
+        let mut forged = fixture.root.clone();
+        forged.version = 2;
+        let forged = intruder_signs(&forged);
+        // A root 4 that names the intruder's key and carries that key's signature alone.
+        let mut seized = fixture.root.clone();
+        seized.version = 4;
+        seized.root.keys = vec![PublicKeyEntry {
+            key_id: key_id(&public_key),
+            public_key,
+        }];
+        let seized = intruder_signs(&seized);
+        // Root 4 cut off halfway.
+        let cut = roots[2][..roots[2].len() / 2].to_string();
+
+        // The store accepts roots 2 and 3, and the next release repeats them.
+        let history = &roots[..2];
+        session
+            .stage_metadata_json(&document(1, history), NOW)
+            .unwrap();
+        let (id, _) = session
+            .stage_metadata_json(&document(2, history), NOW)
+            .expect("a release must resume past both accepted roots");
+        assert_eq!(id.sequence, 2);
+        let held = fixture.trust();
+
+        let mut refuse = |sequence: u64, chain: Vec<String>, now: u64| {
+            let refusal = session.stage_metadata_json(&document(sequence, &chain), now);
+            let unchanged = fixture.trust() == held;
+            assert!(unchanged, "a refusal must leave trust as it was");
+            match refusal {
+                Err(Error::Trust(error)) => error,
+                Err(error) => panic!("expected a trust refusal, got {error}"),
+                Ok(_) => panic!("the chain must be refused"),
+            }
+        };
+        // Root 4 is genuine, behind an earlier step the embedded root did not sign.
+        assert!(matches!(
+            refuse(3, vec![forged, roots[1].clone(), roots[2].clone()], NOW),
+            TrustError::InsufficientSignatures {
+                role: "root-prev",
+                ..
+            }
+        ));
+        assert!(matches!(
+            refuse(3, [history, &[seized]].concat(), NOW),
+            TrustError::InsufficientSignatures {
+                role: "root-prev",
+                ..
+            }
+        ));
+        assert!(matches!(
+            refuse(3, [history, &[cut]].concat(), NOW),
+            TrustError::Malformed { role: "root", .. }
+        ));
+        // An older publication stops before the held root.
+        assert!(matches!(
+            refuse(3, roots[..1].to_vec(), NOW),
+            TrustError::VersionJump {
+                expected: 4,
+                got: 2
+            }
+        ));
+        // The bound counts the repeated steps too: fifteen follow the held root here.
+        assert!(matches!(
+            refuse(3, roots.clone(), NOW),
+            TrustError::ChainTooLong { steps: 17, max: 16 }
+        ));
+        // The held root has expired and the chain offers no successor.
+        assert!(matches!(
+            refuse(3, history.to_vec(), NOW + 5),
+            TrustError::RootExpired { version: 3, .. }
+        ));
+        // The first release, replayed with the chain it was published with.
+        assert!(matches!(
+            refuse(1, history.to_vec(), NOW),
+            TrustError::TimestampRollback { seq: 1, floor: 2 }
+        ));
+
+        let (id, _) = session
+            .stage_metadata_json(&document(3, &roots[..3]), NOW)
+            .expect("a successor the held root signed must install");
+        assert_eq!(id.sequence, 3);
+        assert!(fixture.trust() != held, "the store must save root 4");
     }
 
     #[test]
