@@ -778,6 +778,43 @@ fn git_status_parser_counts_one_char_unstaged_same_suffix_staged_and_renamed_pat
     assert_eq!(diff_count(dir), Some(5));
 }
 
+#[test]
+fn audit_ignores_its_own_records_when_the_app_is_below_the_repository_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    let repo = tmp.path().join("repo");
+    let app = repo.join("apps/shop");
+    fs::create_dir_all(&app).unwrap();
+    init_git_repo(&repo);
+    fs::write(app.join("a"), "v1\n").unwrap();
+    commit_all(&repo, "seed");
+    assert!(run_bin(&app, &cfg, &["feedback", "begin"], &[])
+        .status
+        .success());
+
+    let diff = || {
+        let out = run_bin(&app, &cfg, &["feedback", "audit", "--json"], &[]);
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        json["result"]["data"]["receipts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "diff-check")
+            .map(|r| r["description"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(diff(), None);
+    // Committing the records does not make them the author's change either.
+    commit_all(&repo, "records");
+    assert_eq!(diff(), None);
+
+    fs::write(app.join("a"), "v2\n").unwrap();
+    let changed = diff().unwrap();
+    assert!(
+        changed.starts_with("local diff (1 file(s) changed"),
+        "{changed}"
+    );
+}
+
 /// Puts a `curl` on the returned PATH that records each URL in `$CURL_URLS` and accepts the diary,
 /// so the built-in collector is never contacted.
 #[cfg(unix)]
