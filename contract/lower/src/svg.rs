@@ -695,7 +695,7 @@ impl Lowerer<'_> {
                     .iter()
                     .enumerate()
                     .map(|(i, n)| {
-                        let mut a = list.get(i).cloned().unwrap_or_default();
+                        let mut a = list.iter().cycle().nth(i).cloned().unwrap_or_default();
                         a.name = n.clone();
                         a
                     })
