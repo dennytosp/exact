@@ -130,8 +130,9 @@ impl Lexer<'_> {
             c
         })
     }
-    fn at_number(&mut self) -> bool {
-        self.skip_sep();
+    /// Whether a number starts here, [`Self::command`] having read the
+    /// separator.
+    fn at_number(&self) -> bool {
         self.s
             .get(self.i)
             .is_some_and(|c| c.is_ascii_digit() || matches!(c, b'+' | b'-' | b'.'))
@@ -204,6 +205,11 @@ fn parse<const WANT_ENDS: bool, const WANT_COMMANDS: bool>(
             break;
         };
         if out.is_empty() && !matches!(c, b'M' | b'm') {
+            break;
+        }
+        // Only whitespace comes between a command and its first argument.
+        lx.skip();
+        if !matches!(c, b'Z' | b'z') && lx.s.get(lx.i) == Some(&b',') {
             break;
         }
         let rel = c.is_ascii_lowercase();
