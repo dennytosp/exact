@@ -376,6 +376,35 @@ describe("@exact/oauth default browser transport", () => {
     s.destroy();
   });
 
+  test("seeded: refresh refuses an ID token sign-in would refuse, and accepts a valid or absent one", async () => {
+    const b = fakeBrowser();
+    const claims = { iss: "https://idp.test", aud: "client", exp: Math.floor(Date.now() / 1000) + 3600 };
+    const idToken = (changed) => `hdr.${btoa(JSON.stringify({ ...claims, ...changed }))}.sig`;
+    let returned = idToken();
+    const s = defaultSession({
+      ...b,
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: "acc", refresh_token: "rt", id_token: returned, expires_in: 60 }),
+      }),
+    });
+    await s.signIn({ issuer: "https://idp.test" });
+    for (const [changed, code] of [
+      [{ iss: "https://other.test" }, "IssuerMismatch"],
+      [{ aud: "other" }, "InvalidIdToken"],
+      [{ exp: 10 }, "TokenExpired"],
+    ]) {
+      returned = idToken(changed);
+      await expect(s.refresh()).rejects.toMatchObject({ code });
+    }
+    for (const accepted of [idToken(), undefined]) {
+      returned = accepted;
+      expect((await s.refresh()).accessToken).toBe("acc");
+    }
+    s.destroy();
+  });
+
   test("seeded: an ungranted token endpoint receives zero requests and no popup opens", async () => {
     const b = fakeBrowser();
     const s = defaultSession(b, { tokenEndpoint: "https://evil.test/token" });

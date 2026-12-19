@@ -485,7 +485,7 @@ function createDefaultBrowserTransport(context, grants) {
       }
     },
 
-    async refresh({ refreshToken }) {
+    async refresh({ issuer, refreshToken }) {
       if (typeof fetchFn !== "function" || !tokenEndpoint || !clientId) {
         throw makeError("Unavailable", "OAuth refresh endpoint or fetch is unavailable");
       }
@@ -497,6 +497,13 @@ function createDefaultBrowserTransport(context, grants) {
       );
       const data = await resp.json();
       const nowSecs = Math.floor(Date.now() / 1000);
+      if (data.id_token != null) {
+        validateIdTokenClaims(data.id_token, {
+          expectedIssuer: issuer,
+          expectedClientId: clientId,
+          nowSecs,
+        });
+      }
       return {
         accessToken: data.access_token,
         refreshToken: data.refresh_token ?? null,
