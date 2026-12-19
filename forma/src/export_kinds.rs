@@ -295,10 +295,16 @@ fn read_family(v: &Json) -> Option<String> {
     )
 }
 
+/// Whether a part the token has no place for says anything but zero.
+fn unheld(part: &Json) -> bool {
+    !part.is_null() && part["value"].as_f64() != Some(0.0)
+}
+
 /// An incoming DTCG value of `ty` as the text a design writes for a token
 /// of that kind; the baseline's value and `exact` extensions say what the
 /// export left unsaid or lost (a type's size kept as its text style where
-/// it did not change). `None` when the value is no such type's.
+/// it did not change). `None` when the value is no such type's, or says what
+/// its token cannot hold.
 pub(crate) fn read(ty: &str, v: &Json, base: &Json, exact: &Json) -> Option<String> {
     match ty {
         "dimension" => read_dimension(v),
@@ -328,6 +334,9 @@ pub(crate) fn read(ty: &str, v: &Json, base: &Json, exact: &Json) -> Option<Stri
             ))
         }
         "typography" => {
+            if unheld(&v["letterSpacing"]) {
+                return None;
+            }
             let unsaid: Vec<&str> = exact["unsaid"]
                 .as_array()
                 .map(|a| a.iter().filter_map(Json::as_str).collect())
@@ -377,6 +386,9 @@ pub(crate) fn read(ty: &str, v: &Json, base: &Json, exact: &Json) -> Option<Stri
                     words.push("inset".to_string());
                 }
                 let lengths = [px("offsetX")?, px("offsetY")?, px("blur")?, px("spread")?];
+                if text && unheld(&s["spread"]) {
+                    return None;
+                }
                 let keep = if text { 3 } else { 4 };
                 words.extend(lengths[..keep].iter().map(|n| format!("{}px", num(*n))));
                 // `currentcolor` stays, unless the file gave the shadow a colour.
@@ -602,7 +614,7 @@ fn shadow_sides(light: &Json, dark: &Json, exact: &Json) -> Option<String> {
     let mut parts = Vec::new();
     for (a, b) in l.iter().zip(&d) {
         let mut words = Vec::new();
-        if a["inset"] != b["inset"] {
+        if a["inset"] != b["inset"] || text && (unheld(&a["spread"]) || unheld(&b["spread"])) {
             return None;
         }
         if a["inset"] == true {

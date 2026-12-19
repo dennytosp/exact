@@ -953,6 +953,24 @@ fn reprints_unsaid_parts_scheme_shadows_and_units_read_back() {
     assert!(again.ops.is_empty(), "{:?}", again.ops);
 }
 
+#[test]
+fn an_edit_to_a_part_the_token_cannot_hold_is_reported() {
+    const KINDS: &str = "forma kinds\n\ntheme\n  type.body = 16px/1.5 Inter\n  glow: text-shadow = 1px 1px 2px #000000\n  halo: text-shadow = 1px 1px 2px light-dark(#000000, #ffffff)\n";
+    let (text, mut doc) = exported(KINDS);
+    let one = serde_json::json!({"value": 1, "unit": "px"});
+    for c in ["light", "dark"] {
+        let tree = &mut doc["modifiers"]["mode"]["contexts"][c][0];
+        tree["type"]["body"]["$value"]["letterSpacing"] = one.clone();
+        tree["glow"]["$value"]["spread"] = one.clone();
+        tree["halo"]["$value"]["spread"] = one.clone();
+    }
+    let import = reimport(&doc.to_string(), &[text], KINDS, &vocab()).unwrap();
+    let mut reported: Vec<&str> = import.unmapped.iter().map(|u| u.name.as_str()).collect();
+    reported.sort_unstable();
+    assert_eq!(reported, ["glow", "halo", "type.body"]);
+    assert!(import.ops.is_empty(), "{:?}", import.ops);
+}
+
 /// a reprinted file with an edit keeps a type's text style; a
 /// line height edited over a unit's placeholder is taken; a `currentcolor` shadow given a
 /// colour takes it; an edit to one side of an axis under scheme=dark, which a length cannot
