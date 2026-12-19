@@ -1,6 +1,7 @@
 //! Finite strings: assignment admission differs from expression unification.
 use super::{checks, err, infer, Ref, Scope, Shapes, Ty, TypeError};
 use contract_syntax::Expr;
+use exact_plan::Stdlib;
 
 pub(super) fn contains(ty: &Ty) -> bool {
     match ty {
@@ -48,12 +49,16 @@ fn accepts(
     }
     let child = |e: &Expr, scope: &Scope| accepts(want, e, None, scope, shapes, writer);
     let constrained = || bounded || contains(want);
+    let items = |item: &Ty, got: &Ty| {
+        checks::can_unify(item, got) || contains(item) && keeps(item, expr, scope, shapes)
+    };
     let fits = |have: &Ty| match (want, have) {
         (Ty::BoundedList(item, max), Ty::List(got) | Ty::BoundedList(got, _)) => {
-            checks::can_unify(item, got)
-                && super::list_maximum::fits(*max, expr, have, scope, shapes, writer)
+            items(item, got) && super::list_maximum::fits(*max, expr, have, scope, shapes, writer)
         }
         (Ty::BoundedList(..), _) => false,
+        (Ty::List(item), Ty::List(got) | Ty::BoundedList(got, _))
+        | (Ty::Option(item), Ty::Option(got)) => items(item, got),
         _ => checks::can_unify(want, have),
     };
     match expr {
@@ -101,6 +106,29 @@ fn accepts(
             }
             _ => infer(expr, scope, shapes).is_ok_and(|t| fits(&t)),
         },
+    }
+}
+
+/// Whether `expr` is a list call whose result holds only items of its lists,
+/// and each of them is an `item`. The call's own type has widened a literal
+/// among them to `string`.
+fn keeps(item: &Ty, expr: &Expr, scope: &Scope, shapes: &Shapes) -> bool {
+    let Expr::Call(name, args, _) = expr else {
+        return false;
+    };
+    if shapes.fns.contains_key(name) {
+        return false;
+    }
+    let list = Ty::List(Box::new(item.clone()));
+    let holds = |list: &Ty, e: &Expr| accepts(list, e, None, scope, shapes, false);
+    match (Stdlib::from_name(name), args.as_slice()) {
+        (Some(Stdlib::Concat), [a, b]) => holds(&list, a) && holds(&list, b),
+        (
+            Some(Stdlib::Slice | Stdlib::Filter | Stdlib::SortBy | Stdlib::First | Stdlib::At),
+            [a, ..],
+        ) => holds(&list, a),
+        (Some(Stdlib::Flat), [a]) => holds(&Ty::List(Box::new(list)), a),
+        _ => false,
     }
 }
 
