@@ -1119,8 +1119,8 @@ fn seeded_timed_multipoint_flick_velocity_and_pinch() {
     match ended.payload {
         GesturePayload::Pan { velocity, .. } => {
             assert!(
-                velocity[0] > 1000.0,
-                "expected high positive release velocity on fast flick, got {:?}",
+                (velocity[0] - 2000.0).abs() < 1.0,
+                "160 px in 0.08 s is 2000 px/s, got {:?}",
                 velocity
             );
         }
