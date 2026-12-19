@@ -434,6 +434,10 @@ function createDefaultBrowserTransport(context, grants) {
       signal
     );
     const data = await untilAborted(resp.json(), signal);
+    return { ...tokenSet(data, issuer), returnedState, issuer };
+  }
+
+  function tokenSet(data, issuer) {
     const nowSecs = Math.floor(Date.now() / 1000);
     if (data.id_token != null) {
       validateIdTokenClaims(data.id_token, {
@@ -447,8 +451,6 @@ function createDefaultBrowserTransport(context, grants) {
       refreshToken: data.refresh_token ?? null,
       idToken: data.id_token ?? null,
       expiresAtSecs: nowSecs + Number(data.expires_in ?? 3600),
-      returnedState,
-      issuer,
     };
   }
 
@@ -495,21 +497,7 @@ function createDefaultBrowserTransport(context, grants) {
         { grant_type: "refresh_token", client_id: clientId, refresh_token: refreshToken },
         "RefreshFailed"
       );
-      const data = await resp.json();
-      const nowSecs = Math.floor(Date.now() / 1000);
-      if (data.id_token != null) {
-        validateIdTokenClaims(data.id_token, {
-          expectedIssuer: issuer,
-          expectedClientId: clientId,
-          nowSecs,
-        });
-      }
-      return {
-        accessToken: data.access_token,
-        refreshToken: data.refresh_token ?? null,
-        idToken: data.id_token ?? null,
-        expiresAtSecs: nowSecs + Number(data.expires_in ?? 3600),
-      };
+      return tokenSet(await resp.json(), issuer);
     },
 
     async revoke({ token }) {
