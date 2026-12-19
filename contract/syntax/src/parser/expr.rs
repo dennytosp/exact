@@ -856,13 +856,29 @@ impl Parser<'_> {
             // `raw` starts after the backtick. Keep byte offsets through Unicode
             // prefixes, repeated interpolations, and recursively nested templates.
             let col = span.col + 1 + (raw.len() - after.len() + leading) as u32;
-            let mut tokens = Lexer::tokenize_at(
-                inner,
-                Span {
-                    source_id: span.source_id,
-                    ..Span::point(span.line, col)
-                },
-            )?;
+            let origin = Span {
+                source_id: span.source_id,
+                ..Span::point(span.line, col)
+            };
+            let (mut tokens, scanned, mut errors) = Lexer::tokenize_with_raw(inner, origin);
+            if !errors.is_empty() {
+                return Err(errors.swap_remove(0).into());
+            }
+            // The tokens leave a comment out, and the expression would read without it.
+            if let Some(comment) = scanned
+                .iter()
+                .find(|t| t.kind == crate::lex_raw::RawKind::Comment)
+            {
+                return Err(SyntaxError {
+                    id: "syntax-template-expr",
+                    message: "`//` starts a comment, which `${…}` cannot hold: write `/` to divide, or move the comment out of the template".into(),
+                    span: Span {
+                        col: col + comment.start,
+                        end_col: col + comment.end,
+                        ..origin
+                    },
+                });
+            }
             // A template fragment ends at its closing brace, not the next file
             // line. In particular, `${}` must report that brace's position.
             tokens.last_mut().unwrap().span = Span {
