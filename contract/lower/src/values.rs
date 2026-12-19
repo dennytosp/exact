@@ -474,7 +474,7 @@ fn style_value(
                 pending.push((none, none.span()));
                 pending.push((some, some.span()));
             }
-            Expr::Let { body, .. } => pending.push((body, body.span())),
+            Expr::Let { body, .. } | Expr::Typed(body, ..) => pending.push((body, body.span())),
             // @ref LLP 1095 D3 — a plan's platform colours are its literals:
             // never built from a template, a concatenation or a call. A
             // metric's name is the compiler's alone (LLP 1115.002 D6).
@@ -1320,6 +1320,7 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
             **none = flex_component(none, index)?;
         }
         Expr::Let { body, .. } => **body = flex_component(body, index)?,
+        Expr::Typed(inner, ..) => out = flex_component(inner, index)?,
         Expr::Str(text, span) => {
             let number = |s: &str| exact_num::css_f64(s).filter(|n| *n >= 0.0);
             let (grow, shrink, basis) = match text.trim() {
@@ -1400,6 +1401,9 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
 /// longhands; `None` for a computed one, which the bake's measured-layout
 /// lint judges.
 pub(crate) fn flex_longhands(value: &Expr) -> Option<(f64, f64, String)> {
+    if let Expr::Typed(inner, ..) = value {
+        return flex_longhands(inner);
+    }
     if !matches!(value, Expr::Str(..)) && numeric_literal(value).is_none() {
         return None;
     }

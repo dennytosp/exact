@@ -82,7 +82,7 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         _ if longhand
             && !matches!(
                 value,
-                Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
+                Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. } | Expr::Typed(..)
             ) => {}
         Expr::Str(text, span) if name == "columns" => {
             out = columns(text, *span)?[index].clone();
@@ -101,6 +101,8 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
             **none = component(none, name, index)?;
         }
         Expr::Let { body, .. } => **body = component(body, name, index)?,
+        // An enum prop's argument: its longhand is no member of the enum.
+        Expr::Typed(inner, ..) => out = component(inner, name, index)?,
         Expr::Str(text, span) => {
             if name == "text-decoration" {
                 out = Expr::Str(decoration(text, *span)?, *span);
@@ -801,7 +803,7 @@ pub(super) fn literals(e: &Expr) -> Option<Vec<(&str, Span)>> {
             none: no,
             ..
         } => Some([literals(yes)?, literals(no)?].concat()),
-        Expr::Let { body, .. } => literals(body),
+        Expr::Let { body, .. } | Expr::Typed(body, ..) => literals(body),
         _ => None,
     }
 }
@@ -951,6 +953,7 @@ pub(crate) fn computed_list<'e>(
                 env.pop();
                 out?
             }
+            Expr::Typed(inner, ..) => texts(inner, body, env, depth)?,
             Expr::Ident(name, _) => match env.iter().rev().find(|(n, _)| n == name) {
                 Some(&(_, value)) => texts(value, body, env, depth)?,
                 None => vec!["x".into()],
@@ -1006,6 +1009,7 @@ pub(crate) fn computed_list<'e>(
                 env.pop();
                 out
             }
+            Expr::Typed(inner, ..) => lists(inner, body, env),
             e => more(e, body, env, 1).then(|| e.span()),
         }
     }
@@ -1083,7 +1087,7 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
             Expr::Match { some, none, .. } => {
                 widest(name, rows, some)?.max(widest(name, rows, none)?)
             }
-            Expr::Let { body, .. } => widest(name, rows, body)?,
+            Expr::Let { body, .. } | Expr::Typed(body, ..) => widest(name, rows, body)?,
             _ => 1,
         })
     }
@@ -1140,6 +1144,8 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                 body: Box::new(side(body, i)),
                 span: *span,
             },
+            // An enum prop's argument: a side is no member of the enum.
+            Expr::Typed(inner, ..) => side(inner, i),
             other => other.clone(),
         }
     }

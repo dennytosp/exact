@@ -112,6 +112,7 @@ fn split(value: &Expr) -> Result<[Expr; 3], String> {
                 span: *span,
             },
         })),
+        Expr::Typed(inner, ..) => split(inner),
         _ => Err("the value is a string the compiler cannot read; bind `translate`, `rotate` or `scale` instead".into()),
     }
 }

@@ -21,6 +21,9 @@ pub(crate) fn css_number(number: &str) -> bool {
 }
 
 pub(crate) fn margin(value: &Expr, span: Span) -> Result<Expr, LowerError> {
+    if let Expr::Typed(inner, ..) = value {
+        return margin(inner, span);
+    }
     let valid = if let Expr::Str(s, _) = value {
         let parts: Vec<_> = s.split_ascii_whitespace().collect();
         (1..=4).contains(&parts.len())
