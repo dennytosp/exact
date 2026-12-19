@@ -306,6 +306,15 @@ if (mounted.targets.length !== 30) throw new Error("Expected 30 scrub targets");
 const hit = mounted.scrubAt(160);
 if (!hit || hit.i < 10 || hit.i > 20) throw new Error(`Unexpected scrub target: ${JSON.stringify(hit)}`);
 if (!mounted.callout.textContent) throw new Error("Scrub callout did not update native text node");
+
+// SVG omits an arc whose endpoints are equal, so a slice that is the whole pie needs more than one.
+const pie = mountChart(doc, doc.createElement("div"), { arenaId: 43, mark: 4, points: [{ x: 1, y: 100 }, { x: 2, y: 0 }], width: 200, height: 100 });
+const paths = (n) => [...(n.tag === "path" ? [n.attrs.d] : []), ...n.children.flatMap(paths)];
+const [slice, ...rest] = paths(pie.svg);
+const rim = [...slice.matchAll(/[LA][^LAZ]*/g)].map(([s]) => s.slice(1).trim().split(" ").slice(-2).join(" "));
+if (rest.length || rim.length < 3 || rim[0] !== rim.at(-1) || rim.some((p, i) => p === rim[i + 1])) {
+  throw new Error(`Full pie slice is not a drawn circle: ${slice}`);
+}
 console.log("OK");
 "#;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
