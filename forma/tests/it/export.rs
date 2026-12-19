@@ -564,28 +564,35 @@ fn an_unchanged_lossy_side_keeps_the_design_value() {
     assert_eq!(value, "light-dark(#ff0000, color(srgb-linear 2 2 2))");
 }
 
-/// A colour below black (a relative colour taken past 0, a component a
-/// little negative) is outside Oklab's lightness too: clipped, it exports
-/// marked lossy like an HDR one, and the export is not refused.
 #[test]
 fn a_colour_below_black_exports_lossy() {
-    for value in [
-        "color(srgb-linear 0 0 -0.001)",
-        "rgb(from black r g calc(b - 1))",
-    ] {
-        let src = format!("forma t\n\ntheme\n  t = {value}\n");
-        let folding = check(&src, &vocab()).unwrap();
-        let text = dtcg(&folding, &vocab()).unwrap_or_else(|e| panic!("{value}: {e:?}"));
-        let doc: Value = serde_json::from_str(&text).unwrap();
-        let t = &doc["modifiers"]["mode"]["contexts"]["light"][0]["t"];
-        assert_eq!(t["$value"]["colorSpace"], "oklab", "{value}: {t}");
-        assert!(
-            t["$extensions"]["exact"]["lossy"].is_string(),
-            "{value}: {t}"
-        );
-        let import = reimport(&text, std::slice::from_ref(&text), &src, &vocab()).unwrap();
-        assert!(import.ops.is_empty(), "{value}: {import:?}");
+    let literal = "color(srgb-linear 0 0 -0.001)";
+    let relative = "rgb(from black r g calc(b - 1))";
+    let src = format!("forma t\n\ntheme\n  low = {literal}\n  relative = {relative}\n");
+    let (text, doc) = exported(&src);
+    let tokens = &doc["modifiers"]["mode"]["contexts"]["light"][0];
+    for t in [&tokens["low"], &tokens["relative"]] {
+        assert_eq!(t["$value"]["colorSpace"], "oklab", "{t}");
+        assert_eq!(t["$value"]["components"][0], 0.0, "{t}");
+        assert_eq!(t["$value"]["hex"], "#000000", "{t}");
+        assert!(t["$extensions"]["exact"]["lossy"].is_string(), "{t}");
     }
+    assert_eq!(tokens["low"]["$extensions"]["exact"]["lossy"], literal);
+    assert_eq!(
+        tokens["relative"]["$extensions"]["exact"]["source"],
+        relative
+    );
+    let import = reimport(&text, std::slice::from_ref(&text), &src, &vocab()).unwrap();
+    assert!(import.ops.is_empty(), "{import:?}");
+    assert!(import.unmapped.is_empty(), "{import:?}");
+}
+
+#[test]
+fn an_overflow_in_oklab_conversion_refuses_the_export() {
+    let src = "forma t\n\ntheme\n  t = color(srgb 0 0 -1e200)\n";
+    let folding = check(src, &vocab()).unwrap();
+    let errors = dtcg(&folding, &vocab()).unwrap_err();
+    assert_eq!(errors[0].id, "forma-export");
 }
 
 /// Each operation as its `when` and value.
