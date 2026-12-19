@@ -234,52 +234,56 @@ component NotFound
     );
 }
 
-/// A style only a component the outlet adds (`shell=`, `pending=`, `empty=`) applies keeps its
-/// reduced-motion rows, which read the viewport (LLP 1223.001 D2).
+/// Only a component added by the outlet can read the motion preference
+/// through Still (LLP 1223.001 D2).
 #[test]
 fn components_the_outlet_adds_keep_reduced_motion_rows() {
-    let shell = r#"
-routes nav shell=Calm:
-  home "/" Home
-  notfound Missing
-
-component App:
-  view:
-    column:
-      outlet
-
-component Calm:
-  slot
-  view:
-    column(class=Still):
-      children
-"#;
-    let pending = r#"
-type Session = {
+    let shell = r#"routes nav shell=Frame:
+  home "/" Home"#;
+    let pending = r#"routes nav pending=Calm:
+  home "/" Home:
+    detail "/detail" Detail:
+      when canEnter else redirect login"#;
+    let route_pending = r#"routes nav:
+  home "/" Home:
+    detail "/detail" Detail pending=Calm:
+      when canEnter else redirect login"#;
+    let empty = r#"routes nav:
+  home "/" split Home width=240 minWidth=600 empty=Calm:
+    detail "/detail" Detail"#;
+    let compile = |routes: &str, view: &str| {
+        let src = format!(
+            r#"
+type Session = {{
   signedIn: bool,
-}
+}}
 
 source getSession() -> Session:
   url "https://notes.example/session"
 
-routes nav pending=Calm:
-  home "/" Home:
-    detail "/detail" Detail:
-      when canEnter else redirect login
+{routes}
   login "/login" Login
   notfound Missing
 
 component App:
   resource session = getSession() as shape Session else empty()
   derive canEnter = session.signedIn
+  fragment screens():
+    outlet
   view:
-    main navigationKey=`${top(nav).id}`:
-      outlet
+    column:
+      {view}
+
+component Frame:
+  slot
+  view:
+    column(class=Still):
+      children
 
 component Calm:
   view:
     column(class=Still):
-      text "Checking"
+      text "Waiting"
 
 component Detail:
   view:
@@ -288,28 +292,7 @@ component Detail:
 component Login:
   view:
     text "Login"
-"#;
-    let empty = r#"
-routes nav:
-  home "/" split Home width=240 minWidth=600 empty=Calm:
-    detail "/detail" Detail
-  notfound Missing
 
-component App:
-  view:
-    main navigationKey=`${top(nav).id}`:
-      outlet
-
-component Calm:
-  view:
-    column(class=Still):
-      text "Choose one"
-
-component Detail:
-  view:
-    text "Detail"
-"#;
-    let common = r#"
 component Home:
   view:
     text "Home"
@@ -322,18 +305,33 @@ style Still:
   opacity=0.5
   when env.reducedMotion:
     opacity=1
-"#;
-    let dropped: Vec<&str> = [("shell", shell), ("pending", pending), ("empty", empty)]
-        .into_iter()
-        .filter(|(field, src)| {
-            let plan = contract::compile(&format!("{src}{common}"))
-                .unwrap_or_else(|e| panic!("{field}: {e}"));
+"#
+        );
+        contract::compile(&src).unwrap_or_else(|e| panic!("{routes}: {e}"))
+    };
+    for (routes, view) in [
+        (shell, "screens()"),
+        (pending, "outlet"),
+        (route_pending, "outlet"),
+        (empty, "outlet"),
+    ] {
+        let plan = compile(routes, view);
+        assert!(
+            exact_plan_analysis::viewport_reads::Reads::of(&plan).reads("prefersReducedMotion"),
+            "lost reduced-motion style in {routes}"
+        );
+    }
+
+    let unguarded = r#"routes nav pending=Calm:
+  home "/" Home"#;
+    for (routes, view) in [(unguarded, "outlet"), (shell, "Home()")] {
+        let plan = compile(routes, view);
+        assert!(
             !plan
                 .resources
                 .iter()
-                .any(|res| &plan.strings[res.source.0 as usize] == "exactViewport")
-        })
-        .map(|(field, _)| field)
-        .collect();
-    assert!(dropped.is_empty(), "rows dropped under {dropped:?}");
+                .any(|r| plan.str(r.source) == "exactViewport"),
+            "unused component added a viewport resource in {routes}"
+        );
+    }
 }
