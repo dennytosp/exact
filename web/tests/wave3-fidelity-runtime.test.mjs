@@ -51,6 +51,39 @@ function instantiateHover() {
   };
 }
 
+// A scroller that keeps the CSSOM View rule under test: each scroll cancels the smooth scroll in
+// progress, so only the last smooth destination is reached.
+function instantiateReveal(scrollBehavior = 'auto') {
+  let destination = null;
+  const node = { scrollTop: 0 };
+  function scroll(top, behavior = 'auto') {
+    destination = null;
+    if ((behavior === 'auto' ? scrollBehavior : behavior) === 'smooth') destination = top;
+    else node.scrollTop = top;
+  }
+  node.scrollBy = (x, y) => (typeof x === 'object' ? scroll(node.scrollTop + x.top, x.behavior) : scroll(node.scrollTop + y));
+  node.children = Array.from({ length: 100 }, (_, i) => ({
+    dataset: { k: `n1[[2,"${i}:0"]]` },
+    scrollIntoView: ({ behavior }) => scroll(i * 50, behavior),
+  }));
+  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n');
+  const seek = new Function('focusById', `${source}\nreturn seek;`)((id, key, run) => run(node));
+  return (behavior, offset) => {
+    node.scrollTop = 0;
+    seek(['list', 40, 'start', null, behavior, null, offset]);
+    return destination ?? node.scrollTop;
+  };
+}
+
+test('a row reveal with an offset ends at the offset into the row, whatever its scroll behavior', () => {
+  const reveal = instantiateReveal();
+  expect(reveal('instant', 7)).toBe(2007);
+  expect(reveal('smooth', null)).toBe(2000);
+  expect(reveal('smooth', 7)).toBe(2007);
+  expect(reveal('smooth', -7)).toBe(1993);
+  expect(instantiateReveal('smooth')(null, 7)).toBe(2007);
+});
+
 test('leaving a nested hover also closes the child', () => {
   const { queueHover, flush } = instantiateHover();
   const child = {}, parent = {}, log = [];
