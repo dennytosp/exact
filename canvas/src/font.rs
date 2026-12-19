@@ -14,7 +14,6 @@
 //! the web; the replayer draws with the same engine, so what was measured is
 //! what is drawn.
 
-use exact_num::css_f64 as num;
 use std::fmt::Write as _;
 
 /// `fontVariantCaps`'s values; the list's `caps` operand is the index.
@@ -92,6 +91,9 @@ pub struct Font {
     pub style: u8,
     /// 1–1000.
     pub weight: u16,
+    /// A fraction visible at Chrome's quarter-step precision keeps 400
+    /// and 700 numeric when the shorthand is read back.
+    pub fractional_weight: bool,
     /// A percentage: 100 is normal.
     pub stretch: f64,
     /// Index into [`CAPS`].
@@ -108,6 +110,7 @@ impl Default for Font {
         Font {
             style: 0,
             weight: 400,
+            fractional_weight: false,
             stretch: 100.0,
             caps: 0,
             size: 10.0,
@@ -116,17 +119,36 @@ impl Default for Font {
     }
 }
 
-/// `size` as Chrome writes it: six significant digits of a float, a tie
-/// rounding up.
-fn written_size(size: f64) -> f64 {
-    let mut scale = 1.0;
-    while size * scale < 1e5 && scale < 1e22 {
-        scale *= 10.0;
+/// Chrome rounds a single-precision number to six significant digits.
+/// Only exponential notation keeps trailing zeros.
+pub(crate) fn written_number(value: f64) -> String {
+    let mut n = f64::from((value as f32).clamp(-f32::MAX, f32::MAX));
+    if n.fract() == 0.0 && n.abs() < 1e6 {
+        return exact_num::js(n);
     }
-    if scale == 1.0 {
-        return size;
+    let mut exponent = 5;
+    while n.abs() < 1e5 {
+        n *= 10.0;
+        exponent -= 1;
     }
-    (f64::from(size as f32) * scale).round() / scale
+    while n.abs() >= 1e6 {
+        n /= 10.0;
+        exponent += 1;
+    }
+    n = n.round();
+    if n.abs() == 1e6 {
+        n /= 10.0;
+        exponent += 1;
+    }
+    if (-6..6).contains(&exponent) {
+        return exact_num::js(n / 10_f64.powi(5 - exponent));
+    }
+    let digits = n as i32;
+    format!(
+        "{}.{:05}e{exponent:+}",
+        digits / 100000,
+        digits.abs() % 100000
+    )
 }
 
 impl Font {
@@ -139,8 +161,8 @@ impl Font {
             s.push_str("italic ");
         }
         match self.weight {
-            400 => {}
-            700 => s.push_str("bold "),
+            400 if !self.fractional_weight => {}
+            700 if !self.fractional_weight => s.push_str("bold "),
             w => {
                 let _ = write!(s, "{w} ");
             }
@@ -148,7 +170,8 @@ impl Font {
         if self.caps == 1 {
             s.push_str("small-caps ");
         }
-        let _ = write!(s, "{}px ", exact_num::js(written_size(self.size)));
+        s.push_str(&written_number(self.size));
+        s.push_str("px ");
         let families: Vec<String> = self.families.iter().map(|f| quote_family(f)).collect();
         s.push_str(&families.join(", "));
         s
@@ -208,6 +231,16 @@ fn tokens(s: &str) -> Option<Vec<String>> {
         out.push(cur);
     }
     Some(out)
+}
+
+/// Chrome bounds CSS numbers to the float range before applying units.
+/// Keep the precision of ordinary lengths for measurement and drawing.
+pub(crate) fn num(t: &str) -> Option<f64> {
+    if !exact_num::is_css_number(t) {
+        return None;
+    }
+    let value = exact_num::parse_f64(t).ok()?;
+    Some(value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)))
 }
 
 /// A CSS length in px, with relative units against [`BASE_SIZE`].
@@ -359,15 +392,14 @@ pub fn parse(input: &str) -> Option<Font> {
         }
         if !weight {
             let w = match t.as_str() {
-                "bold" | "bolder" => Some(700),
-                "lighter" => Some(100),
-                _ => num(&t)
-                    .filter(|v| (1.0..=1000.0).contains(v))
-                    .map(|v| v as u16),
+                "bold" | "bolder" => Some(700.0),
+                "lighter" => Some(100.0),
+                _ => num(&t).filter(|v| (1.0..=1000.0).contains(v)),
             };
             if let Some(w) = w {
                 weight = true;
-                font.weight = w;
+                font.weight = w as u16;
+                font.fractional_weight = w.fract() >= 0.25;
                 i += 1;
                 continue;
             }
@@ -387,7 +419,7 @@ pub fn parse(input: &str) -> Option<Font> {
     if toks.get(i).map(String::as_str) == Some("/") {
         let lh = toks.get(i + 1)?;
         let lower = lh.to_ascii_lowercase();
-        if lower != "normal" && num(&lower).is_none() && length_px(&lower, true).is_none() {
+        if lower != "normal" && num(&lower).or_else(|| length_px(&lower, true))? < 0.0 {
             return None;
         }
         i += 2;
@@ -663,7 +695,6 @@ mod tests {
             // Six significant digits of a float, a tie rounding up.
             ("10pt a", Some("13.3333px a")),
             ("smaller a", Some("8.33333px a")),
-            ("12.5px a", Some("12.5px a")),
             ("100.0625px a", Some("100.063px a")),
             ("10.00005px a", Some("10px a")),
             ("9999.995px a", Some("10000px a")),

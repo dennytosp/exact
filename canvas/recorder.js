@@ -259,7 +259,15 @@ const DIRECTION = ["ltr", "rtl", "inherit"];
 const GENERIC = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong"];
 const BASE_SIZE = 10;
 const defaultFont = () => ({ style: 0, weight: 400, stretch: 100, caps: 0, size: 10, families: ["sans-serif"] });
-function fnum(t) { return /^[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i.test(t) && Number.isFinite(Number(t)) ? Number(t) : null; }
+function fnum(t) {
+  if (!/^[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i.test(t)) return null;
+  return Math.max(-F32_MAX, Math.min(F32_MAX, Number(t)));
+}
+// Keep all six digits in exponential notation (canvas/src/font.rs `written_number`).
+function writtenNumber(value) {
+  const text = single(value).toPrecision(6);
+  return text.includes("e") ? text : jsNumber(Number(text));
+}
 function lengthPx(t, pct) {
   t = t.toLowerCase();
   if (pct && t.endsWith("%")) { const v = fnum(t.slice(0, -1)); return v === null ? null : v * BASE_SIZE / 100; }
@@ -313,9 +321,14 @@ export function parseFont(input) {
     }
     if (!variant && t === "small-caps") { variant = true; f.caps = 1; i++; continue; }
     if (!weight) {
-      let w = t === "bold" || t === "bolder" ? 700 : t === "lighter" ? 100 : null;
-      if (w === null) { const v = fnum(t); if (v !== null && v >= 1 && v <= 1000) w = Math.trunc(v); }
-      if (w !== null) { weight = true; f.weight = w; i++; continue; }
+      const w = t === "bold" || t === "bolder" ? 700 : t === "lighter" ? 100 : fnum(t);
+      if (w !== null && w >= 1 && w <= 1000) {
+        weight = true;
+        f.weight = Math.trunc(w);
+        f.fractionalWeight = w - f.weight >= 0.25;
+        i++;
+        continue;
+      }
     }
     if (!stretch) { const k = STRETCH.find(([n]) => n === t); if (k) { stretch = true; f.stretch = k[1]; i++; continue; } }
     break;
@@ -328,7 +341,10 @@ export function parseFont(input) {
   if (toks[i] === "/") {
     const lh = toks[i + 1]; if (lh === undefined) return null;
     const l = lh.toLowerCase();
-    if (l !== "normal" && fnum(l) === null && lengthPx(l, true) === null) return null;
+    if (l !== "normal") {
+      const height = fnum(l) ?? lengthPx(l, true);
+      if (height === null || height < 0) return null;
+    }
     i += 2;
   }
   const fam = fontFamilies(toks.slice(i));
@@ -337,19 +353,14 @@ export function parseFont(input) {
   return f;
 }
 const quoteFamily = (f) => (f && !/^[0-9]/.test(f) && [...f].every((c) => /[A-Za-z0-9_-]/.test(c) || c.charCodeAt(0) > 127) ? f : `"${f.replace(/"/g, '\\"')}"`);
-// Six significant digits of a float, a tie rounding up (canvas/src/font.rs `written_size`).
-function writtenSize(size) {
-  let scale = 1;
-  while (size * scale < 1e5 && scale < 1e22) scale *= 10;
-  return scale === 1 ? size : Math.round(f32(size) * scale) / scale;
-}
 /** Chrome's serialisation of a canvas font. */
 export function serializeFont(f) {
   let s = "";
   if (f.style === 1) s += "italic ";
-  if (f.weight === 700) s += "bold "; else if (f.weight !== 400) s += `${f.weight} `;
+  if (f.weight === 700 && !f.fractionalWeight) s += "bold ";
+  else if (f.weight !== 400 || f.fractionalWeight) s += `${f.weight} `;
   if (f.caps === 1) s += "small-caps ";
-  return `${s}${jsNumber(writtenSize(f.size))}px ${f.families.map(quoteFamily).join(", ")}`;
+  return `${s}${writtenNumber(f.size)}px ${f.families.map(quoteFamily).join(", ")}`;
 }
 const prepareText = (t) => String(t).replace(/[\t\n\f\r]/g, " ");
 /** A run's metrics at left/alphabetic when no host engine is given (canvas/src/font.rs `Estimate`). */
@@ -375,14 +386,15 @@ export class TextMetrics {
   }
   get [Symbol.toStringTag]() { return "TextMetrics"; }
 }
-// [text, px, em]: `em`, `ex` and `ch` follow the font in force (canvas/src/context/text.rs `spacing`).
+// [text, px, em]. Relative units follow the font in force (canvas/src/context/text.rs `spacing`).
 function spacing(v) {
-  const t = String(v).trim().toLowerCase(), i = t.search(/[a-z]/);
-  if (i <= 0) return null;
+  const t = String(v).trim().toLowerCase();
+  let i = t.length;
+  while (i && /[a-z]/.test(t[i - 1])) i--;
   const n = t.slice(0, i), unit = t.slice(i), value = fnum(n);
   if (value === null) return null;
-  const [px, em] = unit === "em" ? [0, value] : unit === "ex" || unit === "ch" ? [0, value / 2] : [lengthPx(t, false), 0];
-  return px === null || !Number.isFinite(px) || !Number.isFinite(em) ? null : [`${jsNumber(value)}${unit}`, px, em];
+  const [px, em] = unit === "em" || unit === "rem" ? [0, value] : unit === "ex" || unit === "ch" ? [0, value / 2] : [lengthPx(t, false), 0];
+  return px === null ? null : [`${writtenNumber(value)}${unit}`, px, em];
 }
 const usedSpacing = (s, size) => s[1] + s[2] * size;
 
