@@ -1125,3 +1125,90 @@ component App:
         "type-match-nonexhaustive"
     );
 }
+
+/// Outcome tests in the gate, key, tracks and tempo compile to the same plan
+/// as explicit calls to `pending` and `failed`.
+#[test]
+fn a_sequence_reads_an_outcome() {
+    let app = |ok: &str, pending: &str, failed: &str| {
+        format!(
+            r#"
+type Step = {{
+  beat: number,
+  src: string,
+  gain: number,
+  group: string,
+  note: number,
+  velocity: number,
+  channel: number,
+  duration: number,
+  haptic: string,
+}}
+type Track = {{
+  beats: number,
+  loops: number,
+  offset: number,
+  output: string,
+  steps: Step[],
+}}
+type Song = {{
+  title: string,
+  tracks: Track[],
+}}
+source load() -> Song:
+  url "https://songs.example/song"
+component App:
+  resource song = load() as shape Song else empty()
+  sequence groove when {ok} key=({pending}):
+    play(({ok} ? song.tracks : []), bpm=({failed} ? 60 : 120))
+  view:
+    text song.title
+"#
+        )
+    };
+    let calls = contract::compile(&app(
+        "!pending(song) && !failed(song)",
+        "pending(song)",
+        "failed(song)",
+    ))
+    .unwrap();
+    let outcome = contract::compile(&app("song is Ok", "song is Pending", "song is Failed"))
+        .expect("a sequence reads an outcome");
+    assert_eq!(outcome.encode(), calls.encode());
+}
+
+#[test]
+fn empty_checks_use_row_bindings_without_exposing_them_to_the_empty_section() {
+    for section in ["@rows", "@grid(columns=2)"] {
+        let src = format!(
+            r#"
+type Item = {{
+  id: string,
+  done: bool,
+}}
+component App:
+  state items = [Item(id="a", done=true)]
+  action add:
+    items = [Item(id="b", done=false)]
+  view:
+    column:
+      button("Add", press=add, testId="add")
+      list(flex=1):
+        {section}:
+          let wantDone = false
+          let shown = items.filter(i => i.done == wantDone)
+          for item in shown key=item.id:
+            text(item.id, testId="row")
+        @empty:
+          let shown = "All done"
+          text(shown, testId="empty")
+"#
+        );
+        let (_plan, mut r) = boot(&src, EmptySource);
+        assert_eq!(text_of(&r, "empty"), "All done", "{section}");
+        let add = view_id(&r, "add");
+        r.dispatch(add, Event::Press).unwrap();
+        assert_eq!(text_of(&r, "row"), "b", "{section}");
+        assert!(r.kernel().find_by_test_id("empty").is_empty(), "{section}");
+    }
+}
