@@ -331,6 +331,51 @@ fn return_continues_a_list_and_ends_it_on_an_empty_item() {
 }
 
 #[test]
+fn commands_read_a_crlf_line_as_the_styler_does() {
+    for (before, command, after) in [
+        (
+            "1. one\r\n2.|\r\n3. x",
+            Command::Newline,
+            "1. one\r\n|\r\n3. x",
+        ),
+        ("- a\r\n-|\r\nb", Command::Newline, "- a\r\n|\r\nb"),
+        ("- [ ]|\r\nb", Command::ToggleTask, "- [x]|\r\nb"),
+        ("#|\r\nb", Command::Heading(1), "|\r\nb"),
+        ("~~~\r\n|\r\n~~~", Command::Newline, "~~~\r\n\n|\r\n~~~"),
+        (
+            "~~~\r\n  |\r\n~~~",
+            Command::Newline,
+            "~~~\r\n  \n  |\r\n~~~",
+        ),
+    ] {
+        assert_eq!(
+            run(before, command.clone()),
+            after,
+            "{before:?} {command:?}"
+        );
+        // The same as with LF line endings.
+        assert_eq!(
+            run(&before.replace("\r\n", "\n"), command.clone()),
+            after.replace("\r\n", "\n"),
+            "{before:?} {command:?}"
+        );
+    }
+    // A lone `\r` that ends the text is a line ending too: a caret after it
+    // is on a new empty line, as after `\n`.
+    for (before, command, after) in [
+        ("~~~\r\n-\r|", Command::Newline, "~~~\r\n-\r\n|"),
+        ("ab|c\r", Command::CodeBlock, "```\nab|c\n```\r"),
+        ("```\nab|c\n```\r", Command::CodeBlock, "ab|c\r"),
+    ] {
+        assert_eq!(
+            run(before, command.clone()),
+            after,
+            "{before:?} {command:?}"
+        );
+    }
+}
+
+#[test]
 fn a_footnote_command_numbers_itself_and_opens_its_definition() {
     assert_eq!(
         run("A claim|.", Command::Footnote),

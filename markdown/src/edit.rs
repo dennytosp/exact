@@ -99,19 +99,24 @@ fn shift(reps: &[(B, String)], mut pos: usize, after: bool) -> usize {
     (pos as isize + delta) as usize
 }
 
+/// A line ends at `\n`, its `\r` staying in it, or at a lone `\r` that ends
+/// the source: a new empty line follows that one.
 struct Lines<'a> {
     source: &'a str,
 }
 
 impl Lines<'_> {
     fn start(&self, at: usize) -> usize {
+        if at == self.source.len() && self.source.ends_with('\r') {
+            return at;
+        }
         self.source[..at].rfind('\n').map_or(0, |i| i + 1)
     }
 
     fn end(&self, at: usize) -> usize {
-        self.source[at..]
-            .find('\n')
-            .map_or(self.source.len(), |i| at + i)
+        let len = self.source.len();
+        let last = len - usize::from(at < len && self.source.ends_with('\r'));
+        self.source[at..].find('\n').map_or(last, |i| at + i)
     }
 
     /// The lines a selection touches; a selection ending at a line's start
@@ -149,7 +154,9 @@ struct Prefix {
 }
 
 fn prefix(source: &str, line: &B) -> Prefix {
+    // A CRLF line reads as the styler reads it, without its `\r`.
     let text = &source[line.clone()];
+    let text = text.strip_suffix('\r').unwrap_or(text);
     let (quote, _, offset) = block::quote_prefix(text);
     let rest = &text[offset..];
     let base = line.start + offset;
@@ -761,7 +768,8 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
         }
     };
     if coded {
-        let text = &source[line.clone()];
+        // A CRLF line's `\r` is its line break, not indentation.
+        let text = source[line.clone()].trim_end_matches('\r');
         let lead = &text[..text.len() - text.trim_start().len()];
         return plain(format!("\n{lead}"));
     }
@@ -773,9 +781,10 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
         return plain(if spaced { "\n\n" } else { "\n" }.to_string());
     }
     if source[p.content..line.end].trim().is_empty() {
-        // Return on an empty item ends the list.
+        // Return on an empty item ends the list; a CRLF line keeps its `\r`.
+        let end = line.end - usize::from(source[..line.end].ends_with('\r'));
         return Draft {
-            reps: vec![(line.start..line.end.max(sel.end), String::new())],
+            reps: vec![(line.start..end.max(sel.end), String::new())],
             selection: Some(line.start..line.start),
         };
     }
