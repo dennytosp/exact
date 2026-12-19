@@ -448,13 +448,15 @@ fn redact_known_tokens(input: &str) -> (String, usize) {
             while i < bytes.len() && is_token_char(bytes[i]) {
                 i += 1;
             }
-            let tok = &input[start..i];
+            // A trailing dot ends the sentence, not the token.
+            let tok = input[start..i].trim_end_matches('.');
             if looks_like_known_secret_token(tok) {
                 out.push_str("[redacted]");
                 matches += 1;
             } else {
                 out.push_str(tok);
             }
+            out.push_str(&input[start + tok.len()..i]);
         } else {
             let ch = input[i..].chars().next().unwrap();
             out.push(ch);
@@ -537,4 +539,15 @@ fn masks_short_header_credentials() {
         redact_text("--api-key=demo").redacted,
         "--api-key=[redacted]"
     );
+}
+
+#[test]
+fn masks_a_token_that_ends_a_sentence() {
+    let key = concat!("AKIA", "IOSFODNN7EXAMPLE");
+    let jwt = concat!("eyJ", "hbGciOiJI.eyJzdWIiOiIx.dozjgNryP4J3");
+    for token in [key, jwt] {
+        let report = redact_text(&format!("Upload failed with {token}. Retried..."));
+        assert_eq!(report.redacted, "Upload failed with [redacted]. Retried...");
+        assert_eq!(report.secret_matches, 1);
+    }
 }
