@@ -13,7 +13,7 @@ use exact_core_engine::{CanonicalCore, CanonicalCoreOptions, CoreEngine};
 use exact_engine_api::{Deadline, Deadlines, Engine, Event, ScrollMotion, Verdict};
 use exact_session::{Carries, Provenance, Resolved};
 use exact_session_verify_api::{Merge, Walked};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet, VecDeque};
 use std::fmt::{self, Display, Formatter};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::Instant;
@@ -106,6 +106,26 @@ pub struct Seen {
     deadline: Option<Deadline>,
 }
 
+/// An accepted input that led to a state the walk already had: its path, the key and the
+/// action it gave, the state it left and the state it led to, both in [`Walk::states`].
+pub struct Merged {
+    path: Vec<Input>,
+    key: u64,
+    action: Option<String>,
+    parent: usize,
+    to: usize,
+}
+
+/// What one path did: its state's key, the action its last input ran, and the values written
+/// after that input and before it.
+pub struct Arrival<'a> {
+    pub path: &'a [Input],
+    pub key: u64,
+    pub action: Option<&'a str>,
+    pub writes: &'a BTreeMap<String, String>,
+    pub old: Option<&'a BTreeMap<String, String>>,
+}
+
 /// Static symmetry context attached when an app declares opaque `Id<T>` slots (`LLP 1196` D2a).
 #[derive(Clone, Debug)]
 pub struct SymmetryContext {
@@ -116,6 +136,7 @@ pub struct SymmetryContext {
 
 pub struct Walk {
     pub states: Vec<Seen>,
+    pub merged: Vec<Merged>,
     /// Each root URL whose open was refused, with why.
     pub refused: Vec<(String, String)>,
     /// Each input sequence on which the engine panicked, with its message.
@@ -133,14 +154,36 @@ pub struct Walk {
     timer_steps: u64,
 }
 
+impl Walk {
+    /// Each state as the walk first reached it, then each input that led back to one.
+    pub fn arrivals(&self) -> impl Iterator<Item = Arrival<'_>> {
+        let states = &self.states;
+        let first = states.iter().map(move |s| Arrival {
+            path: &s.path,
+            key: s.observed.key,
+            action: s.action.as_deref(),
+            writes: &s.writes,
+            old: s.parent.map(|p| &states[p].writes),
+        });
+        first.chain(self.merged.iter().map(move |m| Arrival {
+            path: &m.path,
+            key: m.key,
+            action: m.action.as_deref(),
+            writes: &states[m.to].writes,
+            old: Some(&states[m.parent].writes),
+        }))
+    }
+}
+
 #[derive(Default)]
 struct Found {
     states: Vec<Seen>,
+    merged: Vec<Merged>,
     refused: Vec<(String, String)>,
     panicked: Vec<(Vec<Input>, String)>,
     declined: Vec<(Vec<Input>, String)>,
     queue: VecDeque<usize>,
-    seen: BTreeSet<(u64, Option<(u64, u64)>)>,
+    seen: BTreeMap<(u64, Option<(u64, u64)>), usize>,
     exact: ExactStateIndex,
     exact_degraded: BTreeSet<String>,
     orbit_max_k: BTreeMap<String, usize>,
@@ -302,6 +345,18 @@ impl Found {
         }
     }
 
+    /// Keep what an input did that led from `from` to state `to`, which the walk already had.
+    /// Nothing was kept of a state the budget cut.
+    fn merge(
+        &mut self,
+        (from, to): (Option<usize>, usize),
+        (path, key, action): (Vec<Input>, u64, Option<String>),
+    ) {
+        if let Some(parent) = from.filter(|_| to < self.states.len()) {
+            self.merged.push(Merged { path, key, action, parent, to });
+        }
+    }
+
     /// Keep a state, unless the walk merges it with one it has or its budget is spent.
     fn visit<E, M>(
         &mut self,
@@ -316,13 +371,23 @@ impl Found {
         E: Engine + Carries + Resolved + Provenance + Inspect,
         M: Fn() -> Result<E, String>,
     {
+        // A refused input completed no action.
+        let from = parent.filter(|_| declined_last.is_none());
         if let Some(why) = declined_last {
             self.declined.push((path.clone(), why));
         }
         let deadline = if ctx.plan.timers.is_empty() { None } else { engine.deadline() };
         let time = deadline.map(|d| (d.at_ms.to_bits(), d.now_ms.to_bits()));
-        if options.merge == Merge::Key && !self.seen.insert((observed.key, time)) {
-            return;
+        if options.merge == Merge::Key {
+            match self.seen.entry((observed.key, time)) {
+                Entry::Vacant(new) => {
+                    new.insert(self.states.len());
+                }
+                Entry::Occupied(had) => {
+                    let to = *had.get();
+                    return self.merge((from, to), (path, observed.key, action));
+                }
+            }
         }
         if options.merge == Merge::ExactState {
             let force_collision = options.seed == Some(crate::Seed::ExactForceHashCollision);
@@ -363,7 +428,7 @@ impl Found {
                         options,
                     );
                 }
-                return;
+                return self.merge((from, existing_idx), (path, observed.key, action));
             }
         }
         if self.states.len() as u64 >= options.budget {
@@ -462,6 +527,7 @@ where
     let timer_steps = found.timer_steps;
     let Found {
         states,
+        merged,
         refused,
         panicked,
         declined,
@@ -534,6 +600,7 @@ where
         .collect();
     Ok(Walk {
         states,
+        merged,
         refused,
         panicked,
         declined,

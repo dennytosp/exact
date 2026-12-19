@@ -8,10 +8,11 @@
 //!    `contract-certify` + `contract-certify-validator` (`Evidence::Checked(Validation::linear_cert())`).
 //! 3. Uncertified expressions fall back to dynamic evaluation over every reached walk state
 //!    (including `old(slot)` on `after "<action>"`), replaying counterexamples in a fresh session
-//!    before reporting `Outcome::False`.
+//!    before reporting `Outcome::False`. `after` also reads each input that led to a state the
+//!    walk already had.
 use crate::api::{Claim, Counterexample, Evidence, Outcome, Validation};
 use crate::facts::Replay;
-use crate::walk::{Input, Seen, Walk};
+use crate::walk::{Arrival, Input, Walk};
 use contract_analyze::{check_locality, compute_footprints, expr_read_slots, Locality};
 use contract_certify::{certify_property, CertVerdict};
 use contract_syntax::{
@@ -190,13 +191,14 @@ fn eval_over_walk(
         assumes.push(loc);
     }
 
-    let targets: Vec<&Seen> = match &prop.kind {
-        PropertyKind::Always => walk.states.iter().collect(),
+    let targets: Vec<Arrival<'_>> = match &prop.kind {
+        // A state shows the same values however it is reached.
+        PropertyKind::Always => walk.arrivals().take(walk.states.len()).collect(),
         PropertyKind::After(act) => {
-            walk.states.iter().filter(|s| s.action.as_deref() == Some(act.as_str())).collect()
+            walk.arrivals().filter(|a| a.action == Some(act.as_str())).collect()
         }
         PropertyKind::Clock => {
-            walk.states.iter().filter(|s| matches!(s.path.last(), Some(Input::Timer(_)))).collect()
+            walk.arrivals().filter(|a| matches!(a.path.last(), Some(Input::Timer(_)))).collect()
         }
         _ => {
             return Claim::authored(
@@ -219,14 +221,14 @@ fn eval_over_walk(
         );
     }
 
-    for state in &targets {
-        let cur = slot_env(comp, &state.writes);
-        let old = state.parent.map(|p| slot_env(comp, &walk.states[p].writes));
+    for at in &targets {
+        let cur = slot_env(comp, at.writes);
+        let old = at.old.map(|writes| slot_env(comp, writes));
         for expr in exprs {
             match eval_expr(expr, comp, &cur, old.as_ref(), 0) {
                 Ok(Val::Bool(true)) => {}
                 Ok(Val::Bool(false)) => {
-                    let path = &state.path;
+                    let path = at.path;
                     let counterexample =
                         Counterexample { inputs: path.iter().map(Input::to_string).collect() };
                     let detail = format!(
@@ -235,7 +237,7 @@ fn eval_over_walk(
                         format_env(&cur)
                     );
                     return match replay(path, false).and_then(|r| {
-                        counterexample.replayed(state.observed.key, r.key, r.checkpoint, r.inputs)
+                        counterexample.replayed(at.key, r.key, r.checkpoint, r.inputs)
                     }) {
                         Ok(replayed) => Claim::authored(
                             prop.name.clone(),

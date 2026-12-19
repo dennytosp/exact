@@ -172,6 +172,25 @@ fn seeded_dropped_stamp_relation_detected_after_forget_input_stamp() {
 }
 
 #[test]
+fn an_after_property_is_read_at_an_input_that_leads_back_to_a_known_state() {
+    let _case = hostless_case();
+    // The first press turns it on. The second turns it off, as the app opened.
+    let app = TempApp::new(
+        "after-merged",
+        "component Toggle:\n  state on = false\n  after \"flip\" \"a flip turns it on\":\n    expect on\n  action flip:\n    on = !on\n  view:\n    column:\n      text (on ? \"on\" : \"off\")\n      button \"Flip\" press=flip\n",
+    );
+    for merge in [Merge::Path, Merge::Key, Merge::ExactState] {
+        let options = Options { merge, depth: 2, ..Options::default() };
+        let r = verify(app.path(), &options, exact_session::built_carrier(), None)
+            .expect("verify toggle");
+        let property = (r.properties().iter())
+            .find(|p| p.to_string().contains("a flip turns it on"))
+            .expect("the property is on the receipt");
+        assert_eq!(property.verdict(), "false", "{merge:?}: {property}");
+    }
+}
+
+#[test]
 fn seeded_lossy_projection_triggers_merge_falsification_backstop() {
     let _case = hostless_case();
     let app = TempApp::new(
