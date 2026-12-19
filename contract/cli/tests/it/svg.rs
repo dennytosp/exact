@@ -182,30 +182,8 @@ component A
 
 #[test]
 fn animation_names_past_the_shorthand_list_repeat_it() {
-    for (attrs, want) in [
-        (
-            r#"animation="spin 1s" animation-name="spin, fade""#,
-            vec![("spin", 1.0), ("fade", 1.0)],
-        ),
-        (
-            r#"animation="spin 1s, fade 2s" animation-name="spin, fade, dim""#,
-            vec![("spin", 1.0), ("fade", 2.0), ("dim", 1.0)],
-        ),
-        (
-            r#"class=Spin animation-name="spin, fade""#,
-            vec![("spin", 1.0), ("fade", 1.0)],
-        ),
-        (
-            r#"animation="none" animation-name="spin, fade" animation-duration="3s""#,
-            vec![("spin", 3.0), ("fade", 3.0)],
-        ),
-        (
-            r#"animation="spin 1s, fade 2s" animation-name="fade" animation-duration="3s, 4s""#,
-            vec![("fade", 3.0)],
-        ),
-    ] {
-        let r = boot(&format!(
-            r#"keyframes spin
+    let r = boot(
+        r#"keyframes spin
   to rotate="360deg"
 keyframes fade
   to opacity=0
@@ -215,19 +193,45 @@ style Spin
   animation="spin 1s"
 component A
   view
-    column testId="a" {attrs}
-"#
-        ));
-        let k = r.kernel();
-        let style = &k.node_by_key(k.find_by_test_id("a")[0]).unwrap().style;
-        let got: Vec<_> = style
+    column
+      box testId="single" animation="spin 1s" animation-name="spin, fade"
+      box testId="pair" animation="spin 1s 250ms, fade 2s" animation-name="spin, fade, dim"
+      box testId="class" class=Spin animation-name="spin, fade"
+      box testId="none" animation="none" animation-name="spin, fade" animation-duration="3s"
+      box testId="shorter" animation="spin 1s, fade 2s" animation-name="fade" animation-duration="3s, 4s"
+      box testId="gap" animation="spin 1s, none" animation-name="spin, fade, dim"
+      box testId="unnamed" animation="1s linear" animation-name="spin, fade"
+      box testId="offset" animation="none, spin 1s" animation-duration="3s, 4s"
+"#,
+    );
+    let k = r.kernel();
+    let timings = |id: &str| {
+        let style = k.node_by_key(k.find_by_test_id(id)[0]).unwrap().style;
+        style
             .animation
             .0
             .iter()
-            .map(|a| (a.name.as_str(), a.duration))
-            .collect();
-        assert_eq!(got, want, "{attrs}");
+            .map(|a| (a.name.as_str(), a.duration, a.delay))
+            .collect::<Vec<_>>()
+    };
+    for id in ["single", "class", "unnamed"] {
+        assert_eq!(
+            timings(id),
+            [("spin", 1.0, 0.0), ("fade", 1.0, 0.0)],
+            "{id}"
+        );
     }
+    assert_eq!(
+        timings("pair"),
+        [("spin", 1.0, 0.25), ("fade", 2.0, 0.0), ("dim", 1.0, 0.25)]
+    );
+    assert_eq!(timings("none"), [("spin", 3.0, 0.0), ("fade", 3.0, 0.0)]);
+    assert_eq!(timings("shorter"), [("fade", 3.0, 0.0)]);
+    assert_eq!(
+        timings("gap"),
+        [("spin", 1.0, 0.0), ("fade", 0.0, 0.0), ("dim", 1.0, 0.0)]
+    );
+    assert_eq!(timings("offset"), [("spin", 4.0, 0.0)]);
 }
 
 #[test]
