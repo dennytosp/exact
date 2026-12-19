@@ -527,27 +527,6 @@ fn char_class(b: u8) -> u8 {
     }
 }
 
-#[test]
-fn masks_short_header_credentials() {
-    let report = redact_text(
-        "X-API-Key: demo\nAuthorization: Bearer  test\nProxy-Authorization: Basic   YTpi ok",
-    );
-    assert_eq!(report.redacted, "X-API-Key: [redacted]\nAuthorization: Bearer  [redacted]\nProxy-Authorization: Basic   [redacted] ok");
-    assert_eq!(report.secret_matches, 3);
-    assert_eq!(redact_text(&report.redacted).secret_matches, 0);
-    assert_eq!(
-        redact_text("--api-key=demo").redacted,
-        "--api-key=[redacted]"
-    );
-}
-
-#[test]
-fn masks_a_token_that_ends_a_sentence() {
-    let key = concat!("AKIA", "IOSFODNN7EXAMPLE");
-    let jwt = concat!("eyJ", "hbGciOiJI.eyJzdWIiOiIx.dozjgNryP4J3");
-    for token in [key, jwt] {
-        let report = redact_text(&format!("Upload failed with {token}. Retried..."));
-        assert_eq!(report.redacted, "Upload failed with [redacted]. Retried...");
-        assert_eq!(report.secret_matches, 1);
-    }
-}
+#[cfg(test)]
+#[path = "redact_tests.rs"]
+mod tests;
