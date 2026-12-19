@@ -343,13 +343,29 @@ fn resolve_style_item(
                 });
             }
             let mut rows = decl.attrs.clone();
-            for (p, arg) in decl.params.iter().zip(args).rev() {
-                let bound = match &p.ty {
+            // The parameters' `let`s nest, so an argument that reads a name an earlier
+            // parameter takes is bound outside them all, under a name no source spells.
+            let mut outer = Vec::new();
+            for (i, (p, arg)) in decl.params.iter().zip(args).enumerate().rev() {
+                let mut bound = match &p.ty {
                     Some(ty) => Expr::Typed(Box::new(arg.clone()), ty.clone(), *span),
                     None => arg.clone(),
                 };
+                if decl.params[..i]
+                    .iter()
+                    .any(|earlier| expr_mentions_free(arg, &earlier.name))
+                {
+                    let name = format!("@arg:{}", p.name);
+                    let read = Expr::Ident(name.clone(), arg.span());
+                    outer.push((name, std::mem::replace(&mut bound, read), p.span));
+                }
                 for r in &mut rows {
                     wrap_let_in_expr(&mut r.value, &p.name, &bound, p.span);
+                }
+            }
+            for (name, bound, at) in &outer {
+                for r in &mut rows {
+                    wrap_let_in_expr(&mut r.value, name, bound, *at);
                 }
             }
             Ok(rows)

@@ -672,6 +672,34 @@ component App
     assert_eq!(err.id, "contract-style-literal", "{err}");
 }
 
+/// A style's arguments read the caller's names, also where an earlier parameter has the same
+/// name.
+#[test]
+fn style_arguments_read_the_callers_names() {
+    let src = r#"
+style tile(w: number, h: number):
+  width=(w * 2)
+  height=(h * 2)
+
+component App:
+  state w = 100
+  state h = 40
+  view:
+    column:
+      view(style=[tile(w, h)], testId="same")
+      view(style=[tile(h, w)], testId="swapped")
+"#;
+    let (_plan, r) = boot(src, EmptySource);
+    let size = |test_id: &str| {
+        let key = r.kernel().find_by_test_id(test_id)[0];
+        let node = r.kernel().node_by_key(key).unwrap();
+        (node.style.width.clone(), node.style.height.clone())
+    };
+    let points = exact_kernel_style::Dimension::Points;
+    assert_eq!(size("same"), (points(200.0), points(80.0)));
+    assert_eq!(size("swapped"), (points(80.0), points(200.0)));
+}
+
 /// Property `1218.000/compile-assert-holes-previews-capabilities` (D5):
 /// Compile-time `assert ===` (0 B plan diff + `assert-failed` on mismatch),
 /// dev typed hole `?` (`type-hole` with expected type & scope without cascading + release
