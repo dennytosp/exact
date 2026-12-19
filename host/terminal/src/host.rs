@@ -9,7 +9,7 @@ use crate::color::ColorDepth;
 pub use crate::handlers::{CallHandler, FixtureHttp, HttpHandler};
 use crate::image::{Images, Protocol};
 use crate::measure::CellPlatform;
-use crate::paint::{paint, PaintContext, Painted};
+use crate::paint::{paint, scroll_port, PaintContext, Painted};
 use crate::surface::TerminalCapabilities;
 use crate::{COLUMN, ROW};
 use exact_core_engine::{
@@ -558,7 +558,7 @@ where
 
     fn clamp_scroll_offsets(&mut self) {
         self.scroll.retain(|&nid, off| {
-            let Some((_, _, _, ph)) = self.snapshot.window_frame(nid) else {
+            let Some((_, ph)) = scroll_port(&self.snapshot, nid) else {
                 return false;
             };
             let content_h = self
@@ -618,10 +618,8 @@ where
                             .get(&node)
                             .and_then(|m| m.content_bottom)
                             .unwrap_or(f32::INFINITY);
-                        let view_h = self
-                            .snapshot
-                            .window_frame(node)
-                            .map_or(self.rows as f32 * ROW, |f| f.3);
+                        let view_h = scroll_port(&self.snapshot, node)
+                            .map_or(self.rows as f32 * ROW, |(_, h)| h);
                         let max_off = (content_h - view_h).max(0.0);
                         let next = (cur + dy).clamp(0.0, max_off);
                         if (next - cur).abs() >= 0.01 {
@@ -657,7 +655,7 @@ where
                 .item(p)
                 .is_some_and(|i| i.node.flags & exact_scene::flag::SCROLLS != 0)
             {
-                if let Some((_, py, _, ph)) = self.snapshot.window_frame(p) {
+                if let Some((py, ph)) = scroll_port(&self.snapshot, p) {
                     let rel_y = ty - py;
                     let cur = self.scroll.get(&p).copied().unwrap_or(0.0);
                     let content_h = self

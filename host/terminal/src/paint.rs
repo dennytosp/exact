@@ -26,7 +26,8 @@ pub struct Painted {
     pub hits: Vec<(u32, CellRect)>,
     /// Editable field caret stops in the same frame as the hit boxes.
     pub fields: Vec<FieldHits>,
-    /// Scrollable containers: `(node, visible_rect, content_height_px)`.
+    /// Scrollable containers: `(node, visible_rect, height_px)`, where the height is that of the
+    /// content and the drawn borders around it.
     pub scrollers: Vec<(u32, CellRect, f32)>,
     /// Image nodes and their cell rects for kitty/iTerm2 emission.
     pub images: Vec<(u32, CellRect)>,
@@ -80,6 +81,16 @@ pub(crate) fn inner_content_rect(rect: CellRect, paint_row: Option<Paint>) -> Ce
             h: (rect.h - border_inset.0 - border_inset.2).max(0),
         }
     }
+}
+
+/// The top, in the window, and the height of a scroller's port: its box inside the drawn borders.
+pub(crate) fn scroll_port(snapshot: &Snapshot, node: u32) -> Option<(f32, f32)> {
+    let (_, y, _, h) = snapshot.window_frame(node)?;
+    let (top, bottom) = snapshot.row::<Paint>(node).map_or((0.0, 0.0), |(p, _)| {
+        let side = |width: f32| if width > 0.0 { ROW } else { 0.0 };
+        (side(p.top), side(p.bottom))
+    });
+    Some((y + top, (h - top - bottom).max(0.0)))
 }
 
 fn rgba_to_rgb(rgba: u32) -> Option<Rgb> {
@@ -408,40 +419,23 @@ fn paint_node(
         _ => {}
     }
 
-    // Scroller clip & offset for children (defense-in-depth clamp to content bounds).
+    // Scroll offset for children (defense-in-depth clamp to content bounds).
     let is_scroll = flags & exact_scene::flag::SCROLLS != 0;
-    let (child_clip, child_dy) = if is_scroll {
-        let content_h = meta.and_then(|m| m.content_bottom).unwrap_or(wh);
-        out.scrollers.push((node_id, visible, content_h));
-        let max_off = (content_h - wh).max(0.0);
+    let child_dy = if is_scroll {
+        let port_h = scroll_port(ctx.snapshot, node_id).map_or(wh, |(_, h)| h);
+        let content_h = meta.and_then(|m| m.content_bottom).unwrap_or(port_h);
+        out.scrollers
+            .push((node_id, visible, content_h + (wh - port_h)));
+        let max_off = (content_h - port_h).max(0.0);
         let scroll_off = ctx
             .scroll
             .get(&node_id)
             .copied()
             .unwrap_or(0.0)
             .clamp(0.0, max_off);
-        (visible, dy + scroll_off)
+        dy + scroll_off
     } else {
-        let border_inset = paint_row.map_or((0, 0, 0, 0), |p| {
-            (
-                i32::from(p.top > 0.0),
-                i32::from(p.right > 0.0),
-                i32::from(p.bottom > 0.0),
-                i32::from(p.left > 0.0),
-            )
-        });
-        let inner = if border_inset != (0, 0, 0, 0) {
-            CellRect {
-                x: rect.x + border_inset.3,
-                y: rect.y + border_inset.0,
-                w: (rect.w - border_inset.3 - border_inset.1).max(0),
-                h: (rect.h - border_inset.0 - border_inset.2).max(0),
-            }
-            .intersect(visible)
-        } else {
-            visible
-        };
-        (inner, dy)
+        dy
     };
 
     for &child in &item.children {
@@ -449,7 +443,7 @@ fn paint_node(
             ctx,
             out,
             child,
-            child_clip,
+            inner_visible,
             dx,
             child_dy,
             in_modal,

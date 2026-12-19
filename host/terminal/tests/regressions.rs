@@ -377,6 +377,55 @@ component App
 }
 
 #[test]
+fn a_bordered_scroller_keeps_its_border_and_reaches_its_last_row() {
+    let items: String = (1..=10)
+        .map(|i| format!("        text \"Row {i}\" id=\"row-{i}\"\n"))
+        .collect();
+    let src = format!(
+        r#"
+component App
+  action onKey(k: string)
+    if k == "b"
+      scrollBy("list", 0, 999)
+    if k == "v"
+      scrollIntoView("row-10", block="end")
+  view
+    column keydown=onKey width="100%" height="100%"
+      scroll id="list" height="6lh" width="10ch" border="thin solid light-dark(#000000, #ffffff)"
+{items}"#
+    );
+    let mut host =
+        Host::boot(compile_terminal(&src), "/", (), (), Mode::Fullscreen, 20, 8).unwrap();
+    let boxed = |rows: [&str; 4]| {
+        let rows: String = rows.iter().map(|row| format!("│{row:<8}│\n")).collect();
+        format!("┌────────┐\n{rows}└────────┘")
+    };
+    let screen = |host: &mut Host| host.frame().grid.text().trim_end().to_string();
+    let top = boxed(["Row 1", "Row 2", "Row 3", "Row 4"]);
+    let end = boxed(["Row 7", "Row 8", "Row 9", "Row 10"]);
+    assert_eq!(screen(&mut host), top);
+
+    for reveal in [Key::Named("End"), Key::Char('b'), Key::Char('v')] {
+        host.handle_key(reveal.clone()).unwrap();
+        assert_eq!(screen(&mut host), end, "{reveal:?}");
+        host.handle_key(Key::Named("Home")).unwrap();
+        assert_eq!(screen(&mut host), top);
+    }
+
+    // The wheel also scrolls from over the border.
+    for _ in 0..2 {
+        host.handle_mouse(MouseEvent {
+            col: 0,
+            row: 0,
+            kind: MouseKind::WheelDown,
+        })
+        .unwrap();
+        host.frame();
+    }
+    assert_eq!(screen(&mut host), end);
+}
+
+#[test]
 fn nested_scroll_into_view_accounts_for_inner_scroll_offset_and_crlf_textarea_moves_lines() {
     let inner_rows: String = (1..=10)
         .map(|i| format!("          button id=\"inner-{i}\" testId=\"inner-{i}\"\n            text \"Inner {i}\"\n"))
