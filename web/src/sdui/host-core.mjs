@@ -198,13 +198,13 @@ function setTxt(el, sk, x) {
 
 // Keep plain numbers available to remote surfaces without loading the widget evaluator.
 export function fixed(v, d = 0) {
+  if (!Number.isFinite(v)) return "\u2014";
   const scale = 10 ** d, div = BigInt(scale);
   const s = BigInt(Math.min(Math.floor(Math.abs(v) * scale + 0.5 + 1e-12), 1e30));
   return (v < 0 && s ? "-" : "") + (s / div) + (d ? "." + String(s % div).padStart(d, "0") : "");
 }
 export function plain(v) {
-  if (!Number.isFinite(v)) return "\u2014";
-  return Math.abs(v) < 1e15 && Math.abs(v % 1) < 1e-12 ? fixed(v) : fixed(v, 2).replace(/\.?0+$/, "");
+  return Number.isInteger(v) && Math.abs(v) < 1e15 ? String(v) : fixed(v, 2).replace(/\.?0+$/, "");
 }
 export const display = ({ k, v }) => k ? String(v) : plain(v);
 
