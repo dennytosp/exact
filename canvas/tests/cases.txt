@@ -231,6 +231,22 @@ fontStretch = "expanded"
 fontStretch = "wide"
 ? fontStretch => expanded
 
+## font reads and writes family names as Chrome does
+font = "12px 'Serif', 'Inherit', 'default', --a, '-1a', '-', 'Math', -webkit-body, 'Arial'"
+? font => 12px "Serif", "Inherit", "default", "--a", "-1a", "-", "Math", -webkit-body, Arial
+font = "12px 'Open Sans"
+? font => 12px "Open Sans"
+font = "12px a inherit, default b"
+? font => 12px "a inherit", "default b"
+font = "12px a.b"
+font = "12px 'a'b"
+font = "12px serif font"
+? font => 12px "a inherit", "default b"
+
+## font holds its size to 10000px, as Chrome does
+font = "20000px serif"
+? font => 10000px serif
+
 ## stage 2: letterSpacing and wordSpacing take lengths with units
 ? letterSpacing => 0px
 letterSpacing = "2px"

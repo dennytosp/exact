@@ -272,26 +272,44 @@ function fontTokens(s) {
   const out = []; let cur = "";
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (c === '"' || c === "'") { const end = s.indexOf(c, i + 1); if (end < 0) return null; cur += s.slice(i, end + 1); i = end; }
+    if (c === '"' || c === "'") {
+      // A string is a token of its own, closed by its quote or the end of the input.
+      if (cur) return null;
+      let j = i + 1;
+      while (j < s.length && s[j] !== c) j += s[j] === "\\" ? 2 : 1;
+      if (j + 1 < s.length && !/[\s,/]/.test(s[j + 1])) return null;
+      out.push(s.slice(i, j) + c); i = j;
+    }
     else if (/\s/.test(c)) { if (cur) { out.push(cur); cur = ""; } }
     else if (c === "/" || c === ",") { if (cur) { out.push(cur); cur = ""; } out.push(c); }
+    else if (c === "\\") { const [raw] = /^\\(?:[0-9a-f]{1,6}\s?|[^]?)/i.exec(s.slice(i)); cur += raw; i += raw.length - 1; }
     else cur += c;
   }
   if (cur) out.push(cur);
   return out;
 }
+const GENERIC_KEYWORDS = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math"];
+const RESERVED = ["inherit", "initial", "unset", "revert", "revert-layer", "default"];
+const unescapeCss = (t) => t.replace(/\\(?:([0-9a-f]{1,6})\s?|([^]?))/gi, (_, hex, char) => {
+  if (hex === undefined) return char === "\n" ? "" : char;
+  const code = parseInt(hex, 16);
+  return code === 0 || code > 0x10ffff || (code >= 0xd800 && code < 0xe000) ? "\ufffd" : String.fromCodePoint(code);
+});
+// One word of an unquoted name, or null when it is no identifier (canvas/src/font.rs `ident`).
+const ident = (word) => (/^(?!-?\d|-?$)(?:[\w\u0080-\u{10ffff}-]|\\[0-9a-f]{1,6}\s?|\\[^\n])+$/iu.test(word) ? unescapeCss(word) : null);
 function fontFamilies(toks) {
   const out = []; let cur = [], quoted = null;
   const finish = () => {
     if (quoted !== null) { if (cur.length) return false; out.push(quoted); quoted = null; return true; }
     if (!cur.length) return false;
-    for (const w of cur) if (/^[0-9]/.test(w) || ["inherit", "initial", "unset", "default", "revert"].includes(w.toLowerCase())) return false;
-    const name = cur.join(" "), lower = name.toLowerCase();
+    const words = cur.map(ident);
+    if (words.includes(null) || (words.length === 1 ? RESERVED : GENERIC_KEYWORDS).includes(words[0].toLowerCase())) return false;
+    const name = words.join(" "), lower = name.toLowerCase();
     out.push(GENERIC.includes(lower) ? lower : name); cur = []; return true;
   };
   for (const t of toks) {
     if (t === ",") { if (!finish()) return null; continue; }
-    if (t[0] === '"' || t[0] === "'") { if (cur.length || quoted !== null || t.length < 2) return null; quoted = t.slice(1, -1); continue; }
+    if (t[0] === '"' || t[0] === "'") { if (cur.length || quoted !== null || t.length < 2) return null; quoted = unescapeCss(t.slice(1, -1)); continue; }
     if (quoted !== null || t === "/") return null;
     cur.push(t);
   }
@@ -324,7 +342,7 @@ export function parseFont(input) {
   const KW = { "xx-small": 9, "x-small": 10, small: 13, medium: 16, large: 18, "x-large": 24, "xx-large": 32, "xxx-large": 48, larger: BASE_SIZE * 1.2, smaller: BASE_SIZE / 1.2 };
   const size = KW[st.toLowerCase()] ?? lengthPx(st, true);
   if (size === null || size < 0) return null;
-  f.size = size; i++;
+  f.size = Math.min(size, 10000); i++; // canvas/src/font.rs `MAX_SIZE`
   if (toks[i] === "/") {
     const lh = toks[i + 1]; if (lh === undefined) return null;
     const l = lh.toLowerCase();
@@ -336,7 +354,10 @@ export function parseFont(input) {
   f.families = fam;
   return f;
 }
-const quoteFamily = (f) => (f && !/^[0-9]/.test(f) && [...f].every((c) => /[A-Za-z0-9_-]/.test(c) || c.charCodeAt(0) > 127) ? f : `"${f.replace(/"/g, '\\"')}"`);
+const quoteFamily = (f) => {
+  const lower = f.toLowerCase(), keyword = RESERVED.includes(lower) || (GENERIC_KEYWORDS.includes(lower) && f !== lower);
+  return !keyword && !f.startsWith("--") && ident(f) === f ? f : `"${f.replace(/["\\]/g, "\\$&")}"`;
+};
 /** Chrome's serialisation of a canvas font. */
 export function serializeFont(f) {
   let s = "";

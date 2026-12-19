@@ -95,6 +95,14 @@ test('a font-relative spacing follows a later font, as the Rust recorder does', 
   expect(font.slice(7, 9)).toEqual([20, 10]);
 });
 
+test('a family name resolves its escapes, as the Rust recorder does', () => {
+  const ctx = new Recorder();
+  for (const [family, want] of [["'a\\'b'", `"a'b"`], ['"a\\\\b"', '"a\\\\b"'], ["'\\62 c'", 'bc'], ['a\\.b', '"a.b"'], ['\\31 a', '"1a"'], ['a\\ b', '"a b"']]) {
+    ctx.font = `12px ${family}`;
+    expect(ctx.font).toBe(`12px ${want}`);
+  }
+});
+
 test('a number after Z ends the path there, as Chrome does', () => {
   // `Z` takes no numbers (SVG 2 §9.5.4); repeating it for the number never ended.
   const drawn = (d) => { const ctx = new Recorder(); ctx.stroke(new Path2D(d)); return ctx._.take(); };
