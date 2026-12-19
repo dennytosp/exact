@@ -110,7 +110,7 @@ function styledEditor(){
     n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:type,data}));
   }
   function write(text,a,b,type,data,prior=snapshot()){
-    if(closed()||editorOver(n,text))return false;
+    if(closed()||n.maxLength>=0&&text.length>n.maxLength&&text.length>=n.value.length)return false;
     const now=performance.now(),simple=type==='insertText'&&data?.length===1&&prior[1]===prior[2];
     if(!simple||!typing||typing.pos!==prior[1]||now-typing.at>1000){
       undo.push(prior);
