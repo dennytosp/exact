@@ -263,7 +263,7 @@ function fnum(t) {
   if (!/^[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i.test(t)) return null;
   return Math.max(-F32_MAX, Math.min(F32_MAX, Number(t)));
 }
-// Keep all six digits in exponential notation (canvas/src/font.rs `written_number`).
+// Keep all six digits in exponential notation (canvas/src/font.rs `push_number`).
 function writtenNumber(value) {
   const text = single(value).toPrecision(6);
   return text.includes("e") ? text : jsNumber(Number(text));
