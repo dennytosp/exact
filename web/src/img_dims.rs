@@ -83,83 +83,81 @@ fn decode_webp(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
-    if bytes.len() < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 {
+    if !bytes.starts_with(&[0xff, 0xd8]) {
         return None;
     }
     let mut i = 2;
-    let mut turned = false;
-    while i < bytes.len() {
-        if bytes[i] != 0xff {
-            return None;
-        }
+    let mut frame = None;
+    let mut exif = None;
+    // APP1 can follow the frame header. Stop at the first scan, before compressed data.
+    while bytes.get(i) == Some(&0xff) {
         while i < bytes.len() && bytes[i] == 0xff {
             i += 1;
         }
-        if i >= bytes.len() {
-            return None;
-        }
-        let marker = bytes[i];
+        let Some(&marker) = bytes.get(i) else { break };
         i += 1;
         if matches!(marker, 0x00 | 0x01 | 0xd0..=0xd8) {
             continue;
         }
-        if matches!(marker, 0xd9 | 0xda) {
-            return None;
-        }
-        if i + 2 > bytes.len() {
-            return None;
+        if matches!(marker, 0xd9 | 0xda) || i + 2 > bytes.len() {
+            break;
         }
         let len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
         if len < 2 || i + len > bytes.len() {
-            return None;
+            break;
         }
         if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
-            if len < 7 {
-                return None;
+            if len < 7 || frame.is_some() {
+                break;
             }
             let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
             let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
-            return if turned { valid(h, w) } else { valid(w, h) };
+            frame = Some((w, h));
+        } else if marker == 0xe1 && exif.is_none() {
+            exif = bytes[i + 2..i + len]
+                .strip_prefix(b"Exif\0\0")
+                .filter(|tiff| !tiff.is_empty());
         }
-        if marker == 0xe1 {
-            turned |= matches!(exif_orientation(&bytes[i + 2..i + len]), Some(5..=8));
+        if frame.is_some() && exif.is_some() {
+            break;
         }
         i += len;
     }
-    None
+    let (w, h) = frame?;
+    match exif.and_then(exif_orientation) {
+        Some(5..=8) => valid(h, w),
+        _ => valid(w, h),
+    }
 }
 
-/// The Orientation of an APP1 payload's first directory. Browsers lay an image out turned
-/// by it (`image-orientation: from-image`, CSS Images 3), and values 5 to 8 exchange its
-/// width and height (Exif 2.32 §4.6.4).
-fn exif_orientation(payload: &[u8]) -> Option<u16> {
-    let tiff = payload.strip_prefix(b"Exif\0\0")?;
+/// With `image-orientation: from-image` (CSS Images 3), orientations 5 to 8
+/// exchange the axes. The main image's Exif tag 0x0112 holds one inline SHORT.
+fn exif_orientation(tiff: &[u8]) -> Option<u16> {
     let little = match tiff.get(..4)? {
         b"II*\0" => true,
         b"MM\0*" => false,
         _ => return None,
     };
-    let u16_at = |bytes: &[u8], at: usize| {
-        let word = [bytes[at], bytes[at + 1]];
-        if little {
-            u16::from_le_bytes(word)
-        } else {
-            u16::from_be_bytes(word)
-        }
-    };
-    let offset: [u8; 4] = tiff.get(4..8)?.try_into().ok()?;
-    let offset = if little {
-        u32::from_le_bytes(offset)
+    let short = if little {
+        u16::from_le_bytes
     } else {
-        u32::from_be_bytes(offset)
+        u16::from_be_bytes
     };
-    let directory = tiff.get(offset as usize..)?;
-    let count = u16_at(directory.get(..2)?, 0) as usize;
-    let entry = directory
-        .get(2..2 + count * 12)?
+    let long = if little {
+        u32::from_le_bytes
+    } else {
+        u32::from_be_bytes
+    };
+    let offset = long(tiff.get(4..8)?.try_into().ok()?);
+    let (count, entries) = tiff.get(offset as usize..)?.split_first_chunk::<2>()?;
+    let entry = entries
         .chunks_exact(12)
-        .find(|entry| u16_at(entry, 0) == 0x0112)?;
-    Some(u16_at(entry, 8))
+        .take(short(*count) as usize)
+        .find(|entry| short([entry[0], entry[1]]) == 0x0112)?;
+    if short([entry[2], entry[3]]) != 3 || long(entry[4..8].try_into().ok()?) != 1 {
+        return None;
+    }
+    Some(short([entry[8], entry[9]]))
 }
 
 /// Strictly decode `<svg ...>` only when both explicit positive numeric unitless or `px`
@@ -373,6 +371,10 @@ pub(crate) fn js_attrs(plan: &Plan, site: usize, tag: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "img_dims_jpeg_tests.rs"]
+mod jpeg_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -384,58 +386,6 @@ mod tests {
         out.extend_from_slice(&w.to_be_bytes());
         out.extend_from_slice(&h.to_be_bytes());
         out.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
-        out
-    }
-
-    fn minimal_jpeg(marker: u8, w: u16, h: u16) -> Vec<u8> {
-        let mut out = vec![0xff, 0xd8];
-        // APP1 EXIF segment (length 8 including length bytes)
-        out.extend_from_slice(&[0xff, 0xe1, 0x00, 0x08, b'E', b'x', b'i', b'f', 0, 0]);
-        // SOF0 / SOF2 segment
-        out.extend_from_slice(&[0xff, marker, 0x00, 0x0b, 8]);
-        out.extend_from_slice(&h.to_be_bytes());
-        out.extend_from_slice(&w.to_be_bytes());
-        out.extend_from_slice(&[1, 1, 0x11, 0, 0xff, 0xd9]);
-        out
-    }
-
-    /// An Exif payload whose directory holds ImageWidth, then Orientation.
-    fn exif(little: bool, orientation: u16) -> Vec<u8> {
-        let short = |v: u16| {
-            if little {
-                v.to_le_bytes()
-            } else {
-                v.to_be_bytes()
-            }
-        };
-        let long = |v: u32| {
-            if little {
-                v.to_le_bytes()
-            } else {
-                v.to_be_bytes()
-            }
-        };
-        let mut out = b"Exif\0\0".to_vec();
-        out.extend_from_slice(if little { b"II" } else { b"MM" });
-        out.extend_from_slice(&short(42));
-        out.extend_from_slice(&long(8));
-        out.extend_from_slice(&short(2));
-        for (tag, kind, value) in [(0x0100, 4, long(640)), (0x0112, 3, [0; 4])] {
-            out.extend_from_slice(&short(tag));
-            out.extend_from_slice(&short(kind));
-            out.extend_from_slice(&long(1));
-            out.extend_from_slice(&value);
-        }
-        let value = out.len() - 4;
-        out[value..value + 2].copy_from_slice(&short(orientation));
-        out.extend_from_slice(&long(0));
-        out
-    }
-
-    fn exif_jpeg(exif: &[u8]) -> Vec<u8> {
-        let mut out = minimal_jpeg(0xc0, 640, 480);
-        let len = (exif.len() as u16 + 2).to_be_bytes();
-        out.splice(4..12, len.into_iter().chain(exif.iter().copied()));
         out
     }
 
@@ -488,8 +438,6 @@ mod tests {
     #[test]
     fn seeded_tx_img_dims_decoders() {
         assert_eq!(decode(&minimal_png(1200, 800)), Some((1200, 800)));
-        assert_eq!(decode(&minimal_jpeg(0xc0, 640, 480)), Some((640, 480)));
-        assert_eq!(decode(&minimal_jpeg(0xc2, 1600, 900)), Some((1600, 900)));
         assert_eq!(decode(&minimal_gif(b"GIF87a", 320, 200)), Some((320, 200)));
         assert_eq!(decode(&minimal_gif(b"GIF89a", 128, 64)), Some((128, 64)));
         assert_eq!(decode(&minimal_webp_vp8(800, 600)), Some((800, 600)));
@@ -512,32 +460,8 @@ mod tests {
         assert_eq!(decode(b"<svg width=\"10em\" height=\"5em\"></svg>"), None);
         assert_eq!(decode(b"<svg width=\"10.5\" height=\"20\"></svg>"), None);
         assert_eq!(decode(&minimal_png(0, 800)), None);
-        assert_eq!(decode(&minimal_jpeg(0xc0, 640, 0)), None);
         assert_eq!(decode(&minimal_gif(b"GIF89a", 0, 10)), None);
         assert_eq!(decode(b"\x89PNG\r\n\x1a\nshort"), None);
-        assert_eq!(decode(b"\xff\xd8\xff\xc0\x00\x04"), None);
-    }
-
-    #[test]
-    fn exif_orientation_turns_the_size_of_a_jpeg() {
-        for little in [false, true] {
-            for (orientation, size) in [(1, (640, 480)), (6, (480, 640)), (8, (480, 640))] {
-                assert_eq!(
-                    decode(&exif_jpeg(&exif(little, orientation))),
-                    Some(size),
-                    "orientation {orientation}, little-endian {little}"
-                );
-            }
-            let turned = exif(little, 6);
-            // The last four bytes are the offset of the next directory, which has no size to read.
-            for end in 0..turned.len() - 4 {
-                let cut = exif_jpeg(&turned[..end]);
-                assert_eq!(decode(&cut), Some((640, 480)), "{end} bytes of Exif");
-            }
-            let mut outside = turned;
-            outside[10..14].fill(0xff);
-            assert_eq!(decode(&exif_jpeg(&outside)), Some((640, 480)));
-        }
     }
 
     #[test]
