@@ -586,9 +586,9 @@ test('a recovered widget replaces the fallback and retirement invalidates its re
   host.destroy();
 });
 
-// The Canvas 2D carrier over one canvas, with a worker that records what it is sent.
+// Let the test resize the canvas between a worker submission and its reply.
 function instantiateDrawing() {
-  const env = { observers: [], sent: [], reports: [], devicePixelRatio: 2 };
+  const env = { sent: [], reports: [], devicePixelRatio: 2 };
   const parent = {};
   const canvas = { parentElement: parent, style: {}, setAttribute() {} };
   const quiet = class { observe() {} unobserve() {} disconnect() {} };
@@ -596,7 +596,7 @@ function instantiateDrawing() {
   const install = new Function('env', 'ResizeObserver', 'MutationObserver', 'matchMedia', 'addEventListener', 'console',
     'DrawingValueError', 'drawLayouts', 'drawingStyle', 'openDrawing', `with (env) {${source}\nreturn installDrawing;}`)(
     env,
-    class extends quiet { constructor(run) { super(); env.observers.push(run); } },
+    class extends quiet { constructor(run) { super(); env.onResize = run; } },
     quiet,
     () => ({ addEventListener: (_, run) => { env.resolution = run; }, removeEventListener() {} }),
     () => {},
@@ -605,34 +605,48 @@ function instantiateDrawing() {
     [['map', (args, box, scale) => [args, box.width, box.height, scale]]],
     '',
     (_module, ready, deliver) => {
-      queueMicrotask(ready);
-      return { submit: (generation, version, input) => { env.sent.push(input); deliver(generation, version, new ArrayBuffer(0)); }, close() {} };
+      env.ready = ready;
+      return {
+        submit(generation, version, input) {
+          env.sent.push(input);
+          env.reply = () => deliver(generation, version, new ArrayBuffer(0));
+        },
+        close() {},
+      };
     });
   canvas.getContext = () => ({ setTransform() {} });
   const draw = install({ contains: () => true }, async () => ({}), new Map());
   return {
-    ...env,
+    canvas,
     env,
     draw: args => draw([[canvas, [0, args]]]),
-    resize: (width, height) => env.observers[0]([{ target: parent, contentRect: { x: 0, y: 0, width, height } }]),
+    resize: (width, height) => env.onResize([{ target: parent, contentRect: { x: 0, y: 0, width, height } }]),
   };
 }
 
-test('a canvas past its pixel ceiling draws again once it fits', async () => {
-  const { env, draw, resize } = instantiateDrawing();
+test('a canvas past its pixel ceiling draws again once it fits', () => {
+  const { canvas, env, draw, resize } = instantiateDrawing();
   draw(['a']);
   resize(1000, 500);
-  await Promise.resolve();
+  env.ready();
   expect(env.sent).toEqual([[['a'], 1000, 500, 2]]);
+  env.reply();
   resize(3008, 1692);
+  resize(3100, 1692);
   draw(['b']);
-  expect(env.sent.length).toBe(1);
+  expect(env.sent).toHaveLength(1);
   expect(env.reports).toEqual(['Canvas 2D map: backing store exceeds the canvas ceiling']);
   resize(1200, 600);
   expect(env.sent.slice(1)).toEqual([[['b'], 1200, 600, 2]]);
-  // A lower resolution can make the same box fit.
+
+  // The reply for 1200 × 600 arrives after the canvas has grown past the limit again.
   resize(3008, 1692);
+  env.reply();
+  expect([canvas.width, canvas.height]).toEqual([2000, 1000]);
+  expect(env.reports).toHaveLength(2);
   env.devicePixelRatio = 1;
   env.resolution();
-  expect(env.sent.at(-1)).toEqual([['b'], 3008, 1692, 1]);
+  expect(env.sent.slice(2)).toEqual([[['b'], 3008, 1692, 1]]);
+  env.reply();
+  expect([canvas.width, canvas.height]).toEqual([3008, 1692]);
 });
