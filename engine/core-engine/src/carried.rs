@@ -612,7 +612,7 @@ pub(super) fn sanitize_range_value(min: f64, max: f64, step: Option<f64>, value:
     #[cfg(exact_core_no_std)]
     let round = |x: f64| libm::round(x);
     let mut snapped = min + floor((clamped - min) / step + 0.5) * step;
-    if snapped > max {
+    if snapped - max > 4.0 * f64::EPSILON * max.max(-min) {
         snapped -= step;
     }
     let tidy = round(snapped * 1e9) / 1e9;

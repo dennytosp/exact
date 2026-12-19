@@ -347,7 +347,10 @@ fn numeric_reader_oracle() {
             ]));
         }
     }
-    assert_eq!(rows.len(), 49);
+    // These maxima are on a step, so each is its own expected value.
+    rows.push(serde_json::json!([0.3, "0.1", "0", "0.3", 0.3]));
+    rows.push(serde_json::json!([1.4, "0.05", "0.8", "1.4", 1.4]));
+    assert_eq!(rows.len(), 51);
     let rows = serde_json::to_string(&rows).unwrap();
     write_fixture("numeric-oracle.json", &rows);
     let disagreements = |helper: &str| {
@@ -385,7 +388,7 @@ fn numeric_reader_oracle() {
             seeded.contains(&serde_json::json!([35, -11, -1])),
             "{seeded:?}"
         );
-        println!("RANGE_ORACLE development={development}: 49 match, clamp seed rejected at row 35");
+        println!("RANGE_ORACLE development={development}: 51 match, clamp seed rejected at row 35");
     }
 }
 

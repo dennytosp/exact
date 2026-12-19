@@ -375,13 +375,13 @@ for(const mode of ['release','development'])test(`${mode} regression subnanodeci
 async function endpointHome(e,send){const expected=JSON.parse(readFileSync(resolve(temp,'endpoint-oracle.json'),'utf8'))[0][0];await e(`document.querySelector('input').focus()`);await key(send,'Home','Home',36);expect(await e(`Number(document.querySelector('[data-testid=accepted]').textContent)`)).toBe(expected)}
 for(const mode of ['release','development'])test(`${mode} regression Home retains the subnanodecimal minimum`,()=>page('endpoint-0',mode,endpointHome));
 
-async function numericOracle(e){const rows=JSON.parse(readFileSync(resolve(temp,'numeric-oracle.json'),'utf8'));expect(rows.length).toBeGreaterThanOrEqual(49);expect(await e(`(${JSON.stringify(rows)}).map(row=>controlNumberProbe(...row.slice(0,4)))`)).toEqual(rows.map(row=>row[4]))}
-for(const mode of ['release','development'])test(`${mode} complete range reader operation agrees with 49 runner cases`,()=>page('range-decimal',mode,numericOracle,exposeNumber));
+async function numericOracle(e){const rows=JSON.parse(readFileSync(resolve(temp,'numeric-oracle.json'),'utf8'));expect(rows.length).toBeGreaterThanOrEqual(51);expect(await e(`(${JSON.stringify(rows)}).map(row=>controlNumberProbe(...row.slice(0,4)))`)).toEqual(rows.map(row=>row[4]))}
+for(const mode of ['release','development'])test(`${mode} complete range reader operation agrees with 51 cases`,()=>page('range-decimal',mode,numericOracle,exposeNumber));
 
 const numericSeeds=[
  ['initial clamp','clamped=Math.min(hi,Math.max(lo,Number(value)))','clamped=Number(value)'],
  ['step snapping','let snapped=lo+Math.floor((clamped-lo)/size+0.5)*size;','let snapped=clamped;'],
- ['upper step','if(snapped>hi)snapped-=size;',''],
+ ['upper step','if(snapped-hi>2**-50*Math.max(-lo,hi))snapped-=size;',''],
  ['decimal rounding','const tidy=Math.round(Math.abs(snapped)*1e9)/1e9*Math.sign(snapped);','const tidy=snapped;'],
  ['final clamp','return Math.min(hi,Math.max(lo,tidy));','return tidy;'],
  ['any precision',"if(step?.toLowerCase()==='any')return clamped;",'']

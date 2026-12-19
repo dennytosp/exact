@@ -99,7 +99,8 @@ impl Range {
             return clamped;
         };
         let mut snapped = self.min + ((clamped - self.min) / step + 0.5).floor() * step;
-        if snapped > self.max {
+        // A step at `max` can land above it by the rounding error of these sums.
+        if snapped - self.max > 4.0 * f64::EPSILON * self.max.max(-self.min) {
             snapped -= step;
         }
         // Tidy the float: a step of 0.01 lands on 0.85, not 0.8500000000000001.
@@ -176,4 +177,28 @@ pub fn limit_text<'a>(props: &PropList, text: &'a str) -> &'a str {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_range_reaches_a_maximum_on_a_step() {
+        let largest = |min, max, step| {
+            let step = Some(step);
+            Range { min, max, step }.sanitize(max)
+        };
+        for (min, max, step) in [
+            (0.0, 0.3, 0.1),
+            (0.8, 1.4, 0.05),
+            (-0.3, 0.0, 0.1),
+            (-1.2, -0.3, 0.1),
+        ] {
+            assert_eq!(largest(min, max, step), max, "{min} to {max} by {step}");
+        }
+        // A maximum between steps stays out of reach, however near the next step is.
+        assert_eq!(largest(0.0, 2.7, 1.0), 2.0);
+        assert_eq!(largest(0.0000000001, 2.0, 1.0), 1.0);
+    }
 }
