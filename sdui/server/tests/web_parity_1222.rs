@@ -868,11 +868,13 @@ const actionDone = new Promise((r) => { actionDoneResolve = r; });
 const ctl = await mountRemoteSurface(root, "/api/init", {
   ...opts,
   fetch: async () => mkStreamRes(fx.phase1, fx.epoch),
+  onFrame: (frame) => {
+    if (capturedHeaders && frame.tag === 7) actionDoneResolve();
+  },
   onAction: async (name, digest, meta) => {
     assertEq("phase2.action.name", name, "act_b");
     assertEq("phase2.action.digest", String(digest), fx.digest);
     capturedHeaders = meta.headers;
-    queueMicrotask(() => setTimeout(actionDoneResolve, 10));
     return mkStreamRes(fx.phase2, fx.epoch);
   },
 });
