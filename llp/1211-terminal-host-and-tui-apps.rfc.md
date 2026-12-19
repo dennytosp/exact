@@ -99,6 +99,8 @@ An editable field paints and moves by grapheme cluster. In a textarea, unhandled
 
 The terminal dispatches key presses and repeats. Kitty keyboard flag replies and key releases leave focus unchanged (`kitty_replies_and_releases_do_not_move_focus`).
 
+In the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#functional-key-definitions), keypad Enter, arrows, Page Up, Page Down, Home, End and Delete act like their main keyboard equivalents. The host recognizes both encodings of F1, F2 and F4 and uses `CSI 13 ~` for F3. It ignores unsupported private-use key codes in `CSI u` and preserves private-use text in xterm `modifyOtherKeys` sequences. Check with `cargo test -p exact-terminal --lib keys::tests`.
+
 - **Slice 1+2 (immediate boot of `apps/notes`):** `host/terminal` owns the active focus responder and sequential `Tab`/`Shift-Tab` traversal over the acknowledged `Snapshot` + active ordered modal scope (matching `LLP 1172.023.000` §4–5 and `LLP 1177.024`), mapping Enter/Space → `Event::Press`, typing → `Event::Text`, Esc → `Event::Back`, arrows/PgUp/PgDn → `Event::Scroll`. Traversal skips a negative `tabindex`. Explicit focus and shortcuts can still reach that control. An index change that adds or removes a stop reaches the host even if all scene rows look the same.
 - **Slice 3+ (`apps/llp`, `apps/vim`, `apps/harness`):**
   - Add key dispatch (`handlers.event.key`, `handlers.event.cancel`) and `aria-keyshortcuts` matching through `CoreEngine` behind `#[cfg(exact_terminal)]` (or zero-cost `Links` hooks), resolving targets against the acknowledged revision with ancestor bubbling and modal scoping, verified hostlessly.

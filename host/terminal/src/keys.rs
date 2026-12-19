@@ -285,6 +285,64 @@ fn format_modified(base: &str, mods: u16) -> Key {
     Key::Chord(parts.join("+"))
 }
 
+// SS3 and CSI share these final bytes. R also ends a CSI cursor position report.
+fn letter_key(action: char) -> Option<&'static str> {
+    match action {
+        'A' => Some("ArrowUp"),
+        'B' => Some("ArrowDown"),
+        'C' => Some("ArrowRight"),
+        'D' => Some("ArrowLeft"),
+        'H' => Some("Home"),
+        'F' => Some("End"),
+        'P' => Some("F1"),
+        'Q' => Some("F2"),
+        'S' => Some("F4"),
+        _ => None,
+    }
+}
+
+fn csi_key(intermediates: &[u8], action: char, params: &[u16]) -> Option<Key> {
+    let mods = params.get(1).copied().unwrap_or(1);
+    let mut utf8 = [0; 4];
+    let base: &str = match (intermediates, action, params) {
+        // The kitty private-use key numbers apply only to CSI u.
+        (b"", 'u', [57414, ..]) => "Enter",
+        (b"", 'u', [57417, ..]) => "ArrowLeft",
+        (b"", 'u', [57418, ..]) => "ArrowRight",
+        (b"", 'u', [57419, ..]) => "ArrowUp",
+        (b"", 'u', [57420, ..]) => "ArrowDown",
+        (b"", 'u', [57421, ..]) => "PageUp",
+        (b"", 'u', [57422, ..]) => "PageDown",
+        (b"", 'u', [57423, ..]) => "Home",
+        (b"", 'u', [57424, ..]) => "End",
+        (b"", 'u', [57426, ..]) => "Delete",
+        (b"", 'u', [57344..=63743, ..]) => return None,
+        // xterm modifyOtherKeys carries the character code in the third parameter.
+        (b"", 'u', [code, ..]) | (b"", '~', [27, _, code, ..]) => match *code {
+            13 => "Enter",
+            9 => "Tab",
+            27 => "Escape",
+            127 => "Backspace",
+            32 => "Space",
+            c => char::from_u32(u32::from(c))?.encode_utf8(&mut utf8),
+        },
+        (_, '~', [1 | 7, ..]) => "Home",
+        (_, '~', [3, ..]) => "Delete",
+        (_, '~', [4 | 8, ..]) => "End",
+        (_, '~', [5, ..]) => "PageUp",
+        (_, '~', [6, ..]) => "PageDown",
+        (b"", '~', [11, ..]) => "F1",
+        (b"", '~', [12, ..]) => "F2",
+        (b"", '~', [13, ..]) => "F3",
+        (b"", '~', [14, ..]) => "F4",
+        (_, 'Z', _) => return Some(Key::BackTab),
+        // Cursor keys also accept xterm's private prefix and legacy modifier form.
+        (_, 'A'..='D' | 'H' | 'F', _) | (b"", _, [] | [0 | 1, ..]) => letter_key(action)?,
+        _ => return None,
+    };
+    Some(format_modified(base, mods))
+}
+
 impl vte::Perform for State {
     fn print(&mut self, c: char) {
         if self.ss3 {
@@ -293,17 +351,8 @@ impl vte::Perform for State {
                 return;
             }
             let named = match c {
-                'A' => Some("ArrowUp"),
-                'B' => Some("ArrowDown"),
-                'C' => Some("ArrowRight"),
-                'D' => Some("ArrowLeft"),
-                'H' => Some("Home"),
-                'F' => Some("End"),
-                'P' => Some("F1"),
-                'Q' => Some("F2"),
                 'R' => Some("F3"),
-                'S' => Some("F4"),
-                _ => None,
+                _ => letter_key(c),
             };
             if let Some(name) = named {
                 self.out.push(TermInput::Key(Key::Named(name)));
@@ -406,66 +455,8 @@ impl vte::Perform for State {
             }
             return;
         }
-        // Kitty sends CSI code ; mods u, xterm modifyOtherKeys sends CSI 27 ; mods ; code ~.
-        let mods = p.get(1).copied().unwrap_or(1);
-        if let (b"", 'u', [code, ..]) | (b"", '~', [27, _, code, ..]) =
-            (intermediates, action, p.as_slice())
-        {
-            let base = match *code {
-                // The keypad has codes of its own, 57399 to 57427.
-                13 | 57414 => Some("Enter".to_string()),
-                9 => Some("Tab".to_string()),
-                27 => Some("Escape".to_string()),
-                127 => Some("Backspace".to_string()),
-                32 => Some("Space".to_string()),
-                57417 => Some("ArrowLeft".to_string()),
-                57418 => Some("ArrowRight".to_string()),
-                57419 => Some("ArrowUp".to_string()),
-                57420 => Some("ArrowDown".to_string()),
-                57421 => Some("PageUp".to_string()),
-                57422 => Some("PageDown".to_string()),
-                57423 => Some("Home".to_string()),
-                57424 => Some("End".to_string()),
-                57426 => Some("Delete".to_string()),
-                // The protocol numbers every other functional key in this private-use range.
-                57344..=63743 => None,
-                c => char::from_u32(u32::from(c)).map(|ch| ch.to_string()),
-            };
-            if let Some(base) = base {
-                self.out.push(TermInput::Key(format_modified(&base, mods)));
-            }
-            return;
-        }
-        let named = match action {
-            'A' => Some("ArrowUp"),
-            'B' => Some("ArrowDown"),
-            'C' => Some("ArrowRight"),
-            'D' => Some("ArrowLeft"),
-            'H' => Some("Home"),
-            'F' => Some("End"),
-            'P' => Some("F1"),
-            'Q' => Some("F2"),
-            'S' => Some("F4"),
-            'Z' => {
-                self.out.push(TermInput::Key(Key::BackTab));
-                return;
-            }
-            '~' => match p.first().copied().unwrap_or(0) {
-                1 | 7 => Some("Home"),
-                3 => Some("Delete"),
-                4 | 8 => Some("End"),
-                5 => Some("PageUp"),
-                6 => Some("PageDown"),
-                11 => Some("F1"),
-                12 => Some("F2"),
-                13 => Some("F3"),
-                14 => Some("F4"),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(name) = named {
-            self.out.push(TermInput::Key(format_modified(name, mods)));
+        if let Some(key) = csi_key(intermediates, action, &p) {
+            self.out.push(TermInput::Key(key));
         }
     }
 
@@ -587,10 +578,20 @@ mod tests {
         for (bytes, key) in [
             ("\x1b[57414u", Key::Named("Enter")),
             ("\x1b[57417u", Key::Named("ArrowLeft")),
+            ("\x1b[57418u", Key::Named("ArrowRight")),
+            ("\x1b[57419u", Key::Named("ArrowUp")),
+            ("\x1b[57420u", Key::Named("ArrowDown")),
+            ("\x1b[57421u", Key::Named("PageUp")),
+            ("\x1b[57422u", Key::Named("PageDown")),
+            ("\x1b[57423u", Key::Named("Home")),
+            ("\x1b[57424u", Key::Named("End")),
             ("\x1b[57426;5u", Key::Chord("Control+Delete".into())),
             ("\x1b[P", Key::Named("F1")),
             ("\x1b[1;2Q", Key::Chord("Shift+F2".into())),
+            ("\x1b[11~", Key::Named("F1")),
+            ("\x1b[12~", Key::Named("F2")),
             ("\x1b[13~", Key::Named("F3")),
+            ("\x1b[14~", Key::Named("F4")),
             ("\x1b[S", Key::Named("F4")),
         ] {
             assert_eq!(
@@ -601,5 +602,29 @@ mod tests {
         }
         // Menu has no name here.
         assert!(decoder.feed(b"\x1b[57363u").is_empty());
+    }
+
+    #[test]
+    fn xterm_private_cursor_sequences_keep_their_modifiers() {
+        assert_eq!(
+            Decoder::new().feed(b"\x1b[>1;5A\x1b[>6;2~"),
+            [
+                TermInput::Key(Key::Chord("Control+ArrowUp".into())),
+                TermInput::Key(Key::Chord("Shift+PageDown".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn xterm_graphics_replies_and_scroll_commands_are_not_f4() {
+        assert_eq!(Decoder::new().feed(b"\x1b[?1;0;256S\x1b[2S"), []);
+    }
+
+    #[test]
+    fn xterm_modify_other_keys_preserves_private_use_text() {
+        assert_eq!(
+            Decoder::new().feed(b"\x1b[27;1;57414~"),
+            [TermInput::Key(Key::Char('\u{e046}'))]
+        );
     }
 }
