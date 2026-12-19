@@ -1100,9 +1100,8 @@ component App:
     );
 }
 
-/// `@empty` tests the list its `for` reads, also where a `let` beside the `for` names it.
 #[test]
-fn an_empty_section_reads_a_list_a_let_names() {
+fn empty_checks_use_row_bindings_without_exposing_them_to_the_empty_section() {
     for section in ["@rows", "@grid(columns=2)"] {
         let src = format!(
             r#"
@@ -1119,11 +1118,13 @@ component App:
       button("Add", press=add, testId="add")
       list(flex=1):
         {section}:
-          let shown = items.filter(i => !i.done)
+          let wantDone = false
+          let shown = items.filter(i => i.done == wantDone)
           for item in shown key=item.id:
             text(item.id, testId="row")
         @empty:
-          text("All done", testId="empty")
+          let shown = "All done"
+          text(shown, testId="empty")
 "#
         );
         let (_plan, mut r) = boot(&src, EmptySource);

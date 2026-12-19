@@ -544,8 +544,7 @@ fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
     }
 }
 
-/// Find the iterated list expression of the first `Node::Each` inside `nodes`, closed over the
-/// `let`s around it that it reads.
+/// The `@empty` condition runs outside the rows. Keep the bindings the first loop's list reads.
 fn find_each_list(nodes: &[Node]) -> Option<Expr> {
     for n in nodes {
         match n {
@@ -556,9 +555,9 @@ fn find_each_list(nodes: &[Node]) -> Option<Expr> {
                 body,
                 span,
             } => {
-                if let Some(mut l) = find_each_list(body) {
-                    wrap_let_in_expr(&mut l, name, value, *span);
-                    return Some(l);
+                if let Some(mut list) = find_each_list(body) {
+                    wrap_let_in_expr(&mut list, name, value, *span);
+                    return Some(list);
                 }
             }
             Node::WithStyle { body, .. } => {
@@ -790,7 +789,6 @@ fn lower_list_sections(
                 view_attrs.push(a);
             }
         }
-        let iter_list = find_each_list(&grid_children);
         let grid_box = Node::Element {
             tag: "view".into(),
             positional: Vec::new(),
@@ -800,7 +798,7 @@ fn lower_list_sections(
             instance,
         };
         let grid_or_empty = if !empty_nodes.is_empty() {
-            let Some(iter_list) = iter_list else {
+            let Some(iter_list) = find_each_list(&grid_children) else {
                 return Err(SyntaxError {
                     id: "syntax-list-empty-no-loop",
                     message:
@@ -836,10 +834,9 @@ fn lower_list_sections(
             vec![grid_or_empty]
         }
     } else {
-        let iter_list = find_each_list(&row_nodes);
         let norm_rows = normalize_view_nodes(&row_nodes, styles)?;
         if !empty_nodes.is_empty() {
-            let Some(iter_list) = iter_list else {
+            let Some(iter_list) = find_each_list(&row_nodes) else {
                 return Err(SyntaxError {
                     id: "syntax-list-empty-no-loop",
                     message:
