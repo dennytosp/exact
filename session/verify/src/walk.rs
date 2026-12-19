@@ -9,6 +9,7 @@ use crate::scene_checks::{check_pointer_reachability, OccludedControl};
 use crate::symmetry::{canonicalize_orbit, OrbitState, OrbitValue, SymmetryReport};
 use crate::world::{CallReleases, Released, World};
 use crate::{requests, results, urls, Options};
+use contract_syntax::PropertyKind;
 use exact_core_engine::{CanonicalCore, CanonicalCoreOptions, CoreEngine};
 use exact_engine_api::{Deadline, Deadlines, Engine, Event, ScrollMotion, Verdict};
 use exact_session::{Carries, Provenance, Resolved};
@@ -100,30 +101,28 @@ pub struct Seen {
     pub path: Vec<Input>,
     pub observed: Observed,
     pub writes: BTreeMap<String, String>,
-    pub parent: Option<usize>,
-    pub action: Option<String>,
     pub occluded: Vec<OccludedControl>,
     deadline: Option<Deadline>,
 }
 
-/// An accepted input that led to a state the walk already had: its path, the key and the
-/// action it gave, the state it left and the state it led to, both in [`Walk::states`].
-pub struct Merged {
-    path: Vec<Input>,
-    key: u64,
+/// An accepted input that can trigger an `after` property. Rebuild its path from the
+/// parent only for a counterexample. The replay key belongs to this particular path.
+pub struct Arrival {
+    pub parent: usize,
+    pub to: usize,
+    pub input: Input,
+    pub key: u64,
     action: Option<String>,
-    parent: usize,
-    to: usize,
 }
 
-/// What one path did: its state's key, the action its last input ran, and the values written
-/// after that input and before it.
-pub struct Arrival<'a> {
-    pub path: &'a [Input],
-    pub key: u64,
-    pub action: Option<&'a str>,
-    pub writes: &'a BTreeMap<String, String>,
-    pub old: Option<&'a BTreeMap<String, String>>,
+impl Arrival {
+    pub fn triggers(&self, kind: &PropertyKind) -> bool {
+        match kind {
+            PropertyKind::After(name) => self.action.as_ref() == Some(name),
+            PropertyKind::Clock => matches!(self.input, Input::Timer(_)),
+            _ => false,
+        }
+    }
 }
 
 /// Static symmetry context attached when an app declares opaque `Id<T>` slots (`LLP 1196` D2a).
@@ -136,7 +135,7 @@ pub struct SymmetryContext {
 
 pub struct Walk {
     pub states: Vec<Seen>,
-    pub merged: Vec<Merged>,
+    pub arrivals: Vec<Arrival>,
     /// Each root URL whose open was refused, with why.
     pub refused: Vec<(String, String)>,
     /// Each input sequence on which the engine panicked, with its message.
@@ -154,31 +153,10 @@ pub struct Walk {
     timer_steps: u64,
 }
 
-impl Walk {
-    /// Each state as the walk first reached it, then each input that led back to one.
-    pub fn arrivals(&self) -> impl Iterator<Item = Arrival<'_>> {
-        let states = &self.states;
-        let first = states.iter().map(move |s| Arrival {
-            path: &s.path,
-            key: s.observed.key,
-            action: s.action.as_deref(),
-            writes: &s.writes,
-            old: s.parent.map(|p| &states[p].writes),
-        });
-        first.chain(self.merged.iter().map(move |m| Arrival {
-            path: &m.path,
-            key: m.key,
-            action: m.action.as_deref(),
-            writes: &states[m.to].writes,
-            old: Some(&states[m.parent].writes),
-        }))
-    }
-}
-
 #[derive(Default)]
 struct Found {
     states: Vec<Seen>,
-    merged: Vec<Merged>,
+    arrivals: Vec<Arrival>,
     refused: Vec<(String, String)>,
     panicked: Vec<(Vec<Input>, String)>,
     declined: Vec<(Vec<Input>, String)>,
@@ -229,6 +207,7 @@ pub struct Context<'a> {
     pub plan: &'a exact_plan::Plan,
     pub schema: key::Schema,
     pub symmetry: Option<SymmetryContext>,
+    pub after: Vec<&'a PropertyKind>,
 }
 
 impl<'a> Context<'a> {
@@ -238,12 +217,8 @@ impl<'a> Context<'a> {
         urls: &'a urls::Projection<'a>,
         plan: &'a exact_plan::Plan,
     ) -> Self {
-        Self { router, journal, urls, plan, schema: key::Schema::of(plan), symmetry: None }
-    }
-
-    pub fn with_symmetry(mut self, sym: SymmetryContext) -> Self {
-        self.symmetry = Some(sym);
-        self
+        let schema = key::Schema::of(plan);
+        Self { router, journal, urls, plan, schema, symmetry: None, after: vec![] }
     }
 
     pub fn probe<T>(&self, name: &str, run: impl FnOnce() -> T) -> Result<T, String> {
@@ -345,18 +320,6 @@ impl Found {
         }
     }
 
-    /// Keep what an input did that led from `from` to state `to`, which the walk already had.
-    /// Nothing was kept of a state the budget cut.
-    fn merge(
-        &mut self,
-        (from, to): (Option<usize>, usize),
-        (path, key, action): (Vec<Input>, u64, Option<String>),
-    ) {
-        if let Some(parent) = from.filter(|_| to < self.states.len()) {
-            self.merged.push(Merged { path, key, action, parent, to });
-        }
-    }
-
     /// Keep a state, unless the walk merges it with one it has or its budget is spent.
     fn visit<E, M>(
         &mut self,
@@ -371,22 +334,19 @@ impl Found {
         E: Engine + Carries + Resolved + Provenance + Inspect,
         M: Fn() -> Result<E, String>,
     {
-        // A refused input completed no action.
-        let from = parent.filter(|_| declined_last.is_none());
+        let accepted = declined_last.is_none();
         if let Some(why) = declined_last {
             self.declined.push((path.clone(), why));
         }
         let deadline = if ctx.plan.timers.is_empty() { None } else { engine.deadline() };
         let time = deadline.map(|d| (d.at_ms.to_bits(), d.now_ms.to_bits()));
+        let mut merged = None;
         if options.merge == Merge::Key {
             match self.seen.entry((observed.key, time)) {
                 Entry::Vacant(new) => {
                     new.insert(self.states.len());
                 }
-                Entry::Occupied(had) => {
-                    let to = *had.get();
-                    return self.merge((from, to), (path, observed.key, action));
-                }
+                Entry::Occupied(had) => merged = Some(*had.get()),
             }
         }
         if options.merge == Merge::ExactState {
@@ -420,7 +380,7 @@ impl Found {
                     Some(crate::Seed::ExactForceFalsificationSample | crate::Seed::ExactLossySlot)
                 ) || self.exact.merges() <= 8
                     || self.exact.merges() % 16 == 0;
-                if sample {
+                if sample && existing_idx < self.states.len() {
                     self.check_merge_falsification(
                         existing_idx,
                         &path,
@@ -428,18 +388,30 @@ impl Found {
                         options,
                     );
                 }
-                return self.merge((from, existing_idx), (path, observed.key, action));
+                merged = Some(existing_idx);
             }
         }
-        if self.states.len() as u64 >= options.budget {
-            self.cut += 1;
+        // Both indexes remember cut states so each counts once. They have no replay path.
+        let to = merged.unwrap_or(self.states.len());
+        if to as u64 >= options.budget {
+            self.cut += u64::from(merged.is_none());
             return;
         }
-        self.queue.push_back(self.states.len());
+        if let Some(parent) = parent.filter(|_| accepted && !ctx.after.is_empty()) {
+            let input = path.last().expect("an input after launch").clone();
+            let arrival = Arrival { parent, to, input, key: observed.key, action };
+            if ctx.after.iter().any(|kind| arrival.triggers(kind)) {
+                self.arrivals.push(arrival);
+            }
+        }
+        if merged.is_some() {
+            return;
+        }
+        self.queue.push_back(to);
         if options.seed == Some(crate::Seed::SceneSkipsUnread) {
             observed.unread = None;
         }
-        let state = Seen { path, observed, writes, parent, action, occluded, deadline };
+        let state = Seen { path, observed, writes, occluded, deadline };
         self.urls.check(&engine, &state, make, world, ctx, options.seed);
         self.requests.check::<E, M>(&state, &released, make, world, ctx, options.seed);
         self.results.check::<E, M>(&state, &released, make, world, ctx, options);
@@ -523,38 +495,20 @@ where
             }
         }
     }
-    #[cfg(test)]
-    let timer_steps = found.timer_steps;
-    let Found {
-        states,
-        merged,
-        refused,
-        panicked,
-        declined,
-        exact_degraded,
-        orbit_max_k,
-        orbit_max_stored,
-        events,
-        mut cut,
-        urls,
-        requests,
-        results,
-        ..
-    } = found;
     if options.seed == Some(crate::Seed::CutClaimsWhole) {
-        cut = 0;
+        found.cut = 0;
     }
-    let deepest = states.iter().map(|s| depth(&s.path)).max().unwrap_or(0);
+    let deepest = found.states.iter().map(|s| depth(&s.path)).max().unwrap_or(0);
     let mut walked = Walked {
         roots: roots.to_vec(),
         depth: options.depth,
         budget: options.budget,
-        states: states.len() as u64,
+        states: found.states.len() as u64,
         deepest,
-        events,
-        cut,
+        events: found.events,
+        cut: found.cut,
         merge: options.merge,
-        exact_degraded: exact_degraded.into_iter().collect(),
+        exact_degraded: found.exact_degraded.into_iter().collect(),
         varied: vec![
             "a press on each control that takes one".into(),
             "a scroll to the end of each list and scroll view".into(),
@@ -571,7 +525,7 @@ where
                 .into(),
         );
         if let Some(sym) = ctx.symmetry.as_ref().filter(|s| s.report.eligible()) {
-            let k = orbit_max_k.values().copied().max().unwrap_or(0);
+            let k = found.orbit_max_k.values().copied().max().unwrap_or(0);
             let entities = sym
                 .report
                 .entities
@@ -580,7 +534,7 @@ where
                 .collect::<Vec<_>>()
                 .join(", ");
             let scope = format!(
-                "bounded; symmetric in {entities} up to k={k}, <= {orbit_max_stored} stored ids; assumes runner equivariance under Id<T> renaming"
+                "bounded; symmetric in {entities} up to k={k}, <= {} stored ids; assumes runner equivariance under Id<T> renaming", found.orbit_max_stored
             );
             walked.fixed.push(scope.clone());
             orbit_scope = Some(scope);
@@ -591,7 +545,8 @@ where
         walked.fixed.push("the clock moves only to the next deadline".into());
         walked.varied.push("advance to the next engine deadline for declared timers".into());
     }
-    let scene_limits = states
+    let scene_limits = found
+        .states
         .iter()
         .filter_map(|s| s.observed.unread.as_deref())
         .collect::<BTreeSet<_>>()
@@ -599,19 +554,19 @@ where
         .map(|why| format!("unread scene part: {why}"))
         .collect();
     Ok(Walk {
-        states,
-        merged,
-        refused,
-        panicked,
-        declined,
+        states: found.states,
+        arrivals: found.arrivals,
+        refused: found.refused,
+        panicked: found.panicked,
+        declined: found.declined,
         walked,
         scene_limits,
         orbit_scope,
-        urls,
-        requests,
-        results,
+        urls: found.urls,
+        requests: found.requests,
+        results: found.results,
         #[cfg(test)]
-        timer_steps,
+        timer_steps: found.timer_steps,
     })
 }
 
