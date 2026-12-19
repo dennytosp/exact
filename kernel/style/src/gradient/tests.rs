@@ -673,9 +673,8 @@ fn legacy_stops_interpolate_as_written() {
     );
 }
 
-/// CSS Syntax 3 §4.3.13: a number's `.` needs a digit after it. A position or
-/// an angle without a unit is only zero, and a number too small for an `f32`
-/// is not zero. Chrome 159 refuses and takes each as here.
+/// CSS Syntax 3 §4.3.13 requires a digit after the decimal point.
+/// Check unitless zero and the sign of a radius before rounding to f32.
 #[test]
 fn a_gradient_number_is_a_css_number() {
     for bad in [
@@ -692,6 +691,8 @@ fn a_gradient_number_is_a_css_number() {
         "conic-gradient(red 5.%, blue)",
         "radial-gradient(circle 5.px, red, blue)",
         "radial-gradient(circle 1e-50, red, blue)",
+        "radial-gradient(circle -1e-50px, red, blue)",
+        "radial-gradient(ellipse 50% -1e-50%, red, blue)",
         "radial-gradient(at 5.px 0px, red, blue)",
         "radial-gradient(at 5.% 0%, red, blue)",
         "radial-gradient(at 0. 0, red, blue)",
@@ -710,6 +711,7 @@ fn a_gradient_number_is_a_css_number() {
         "linear-gradient(red 0, blue)",
         "conic-gradient(red 5.5deg, blue)",
         "radial-gradient(circle 5.5px at .5px 0, red, blue)",
+        "radial-gradient(circle -0px at -1e-50% 0, red, blue)",
     ] {
         assert!(BackgroundImage::check(good).is_ok(), "{good}");
     }

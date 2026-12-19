@@ -890,10 +890,23 @@ pub fn split_top(text: &str, sep: char) -> Vec<&str> {
     split_top_iter(text, sep).collect()
 }
 
-/// Whether `word` is a zero without a unit. A nonzero number that underflows
-/// an `f32` is not.
+/// A nonzero CSS number can round to zero in the stored `f32`.
 fn css_zero(word: &str) -> bool {
     css_f64(word) == Some(0.0)
+}
+
+fn pixels(word: &str) -> Option<f32> {
+    match strip_unit(word, "px") {
+        Some(px) => css_f32(px),
+        None => css_zero(word).then_some(0.0),
+    }
+}
+
+fn length(word: &str) -> Option<Length> {
+    match word.strip_suffix('%') {
+        Some(p) => css_f32(p).map(Length::Percent),
+        None => pixels(word).map(Length::Px),
+    }
 }
 
 fn angle(token: &str) -> Option<f32> {
@@ -906,14 +919,9 @@ fn angle(token: &str) -> Option<f32> {
     } else if let Some(n) = strip_unit(token, "turn") {
         (n, 360.0)
     } else {
-        (token, 0.0)
+        return css_zero(token).then_some(0.0);
     };
-    // A unitless angle is only zero.
-    let deg = if per_degree == 0.0 {
-        css_zero(number).then_some(0.0)?
-    } else {
-        css_f32(number)? * per_degree
-    };
+    let deg = css_f32(number)? * per_degree;
     deg.is_finite().then_some(deg)
 }
 
@@ -1023,13 +1031,10 @@ fn radial_prelude_words(words: &[&str]) -> Result<(GradientKind, bool), &'static
                 return Err(WHY);
             }
             last_radius = Some(i);
-            let length = match position(&[w, "center"]) {
-                Ok([Length::Px(n) | Length::Percent(n), _]) if n < 0.0 => {
-                    return Err("a radial gradient's radius is not negative")
-                }
-                Ok([length, _]) => length,
-                Err(_) => return Err("a radial gradient's radius is px or % (or unitless zero); other lengths are not implemented"),
-            };
+            let length = length(w).ok_or("a radial gradient's radius is px or % (or unitless zero); other lengths are not implemented")?;
+            if w.starts_with('-') && !css_zero(position_number(w)) {
+                return Err("a radial gradient's radius is not negative");
+            }
             if radii_len < radii.len() {
                 radii[radii_len] = length;
             }
@@ -1096,14 +1101,7 @@ fn position(words: &[&str]) -> Result<[Length; 2], &'static str> {
         if w.eq_ignore_ascii_case("center") {
             return Some((Length::Percent(50.0), true, true));
         }
-        let length = if let Some(p) = w.strip_suffix('%') {
-            Length::Percent(css_f32(p)?)
-        } else if let Some(px) = strip_unit(w, "px") {
-            Length::Px(css_f32(px)?)
-        } else {
-            css_zero(w).then_some(Length::Px(0.0))?
-        };
-        Some((length, true, true))
+        Some((length(w)?, true, true))
     };
     let center = Length::Percent(50.0);
     match words {
@@ -1149,7 +1147,8 @@ fn stops<'a>(
         let mut split = words.len();
         while split > 0
             && words.len() - split < 2
-            && (is_position(words[split - 1]) || (conic && angle(words[split - 1]).is_some()))
+            && (is_css_number(position_number(words[split - 1]))
+                || (conic && angle(words[split - 1]).is_some()))
         {
             split -= 1;
         }
@@ -1187,12 +1186,7 @@ fn stops<'a>(
                 }
                 (n, StopUnit::Percent)
             } else if !conic {
-                let n = if let Some(px) = strip_unit(w, "px") {
-                    css_f32(px)
-                } else {
-                    css_zero(w).then_some(0.0)
-                }
-                    .ok_or("a stop's position is a percentage or a px length (or unitless zero); other lengths are not implemented")?;
+                let n = pixels(w).ok_or("a stop's position is a percentage or a px length (or unitless zero); other lengths are not implemented")?;
                 has_px = true;
                 (n, StopUnit::Px)
             } else {
@@ -1245,12 +1239,10 @@ fn fix_up(stops: &mut [Stop]) {
     }
 }
 
-fn is_position(word: &str) -> bool {
-    let number = word
-        .strip_suffix('%')
+fn position_number(word: &str) -> &str {
+    word.strip_suffix('%')
         .or_else(|| strip_unit(word, "px"))
-        .unwrap_or(word);
-    is_css_number(number)
+        .unwrap_or(word)
 }
 
 #[cfg(test)]
