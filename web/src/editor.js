@@ -33,12 +33,13 @@ function insertLines(text){
   try{return document.execCommand?.('insertHTML',false,span.innerHTML)}
   catch{return false}
 }
-// As in a native field, text already over the limit can still be shortened.
+// As a deletion in a native field, an edit can shorten text already over the limit.
 function editorOver({maxLength,value},text){
   return maxLength>=0&&text.length>maxLength&&text.length>=value.length;
 }
 function replaceEditor(node,text,[start,end],first,last){
-  if(editorOver(node,text))return;
+  // A native field would cut the inserted text at its limit.
+  if(node._styled?editorOver(node,text):node.maxLength>=0&&text.length>node.maxLength)return;
   node.focus({preventScroll:true});
   if(document.activeElement!==node)return;
   if(node._styled)return node._styled.replace(text,start,end);

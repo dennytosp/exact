@@ -242,3 +242,31 @@ test('a styled Markdown field over its maxlength can be shortened and cannot gro
   expect(edit('hello')).toBe('hello');
   expect(edit('hello!')).toBe('hello');
 });
+
+// Chrome cuts the text that `insertText` adds at the field's limit, after it has removed the selection.
+test('a toolbar command leaves a native field over its maxlength as it was', () => {
+  const field = {
+    maxLength: 12,
+    value: 'x **hello** world',
+    focus() { document.activeElement = field; },
+    setSelectionRange(start, end) { [field.selectionStart, field.selectionEnd] = [start, end]; },
+    dispatchEvent() {},
+  };
+  let heard = () => {};
+  const document = {
+    activeElement: null,
+    execCommand(_, __, text) {
+      const before = field.value.slice(0, field.selectionStart), after = field.value.slice(field.selectionEnd);
+      field.value = before + text.slice(0, Math.max(0, field.maxLength - before.length - after.length)) + after;
+      heard({ target: field });
+    },
+  };
+  const window = { addEventListener: (_, run) => { heard = run; }, removeEventListener() {} };
+  const source = readFileSync(resolve(root, 'web/src/editor.js'), 'utf8');
+  const replaceEditor = new Function('document', 'window', 'r', `${source}\nreturn replaceEditor;`)(document, window, { addEventListener() {} });
+  replaceEditor(field, 'x hello world', [2, 7], 2, 11);
+  expect(field.value).toBe('x **hello** world');
+  field.maxLength = 13;
+  replaceEditor(field, 'x hello world', [2, 7], 2, 11);
+  expect(field.value).toBe('x hello world');
+});
