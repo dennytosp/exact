@@ -322,20 +322,9 @@ impl<'a> Reader<'a> {
                     'r' => out.push('\r'),
                     'b' => out.push('\u{8}'),
                     'f' => out.push('\u{c}'),
-                    'u' => {
-                        let mut unit = hex4(&mut chars)?;
-                        if (0xD800..0xDC00).contains(&unit) {
-                            if chars.next()?.1 != '\\' || chars.next()?.1 != 'u' {
-                                return None;
-                            }
-                            let low = hex4(&mut chars)?;
-                            if !(0xDC00..0xE000).contains(&low) {
-                                return None;
-                            }
-                            unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
-                        }
-                        out.push(char::from_u32(unit)?);
-                    }
+                    'u' => out.push(exact_plan::value::json_unicode_escape(
+                        chars.by_ref().map(|(_, c)| c),
+                    )?),
                     c @ ('"' | '\\' | '/') => out.push(c),
                     _ => return None,
                 },
@@ -345,12 +334,6 @@ impl<'a> Reader<'a> {
         }
         None
     }
-}
-
-fn hex4(chars: &mut std::str::CharIndices<'_>) -> Option<u32> {
-    let h: String = chars.by_ref().take(4).map(|(_, c)| c).collect();
-    // from_str_radix also accepts a leading plus sign.
-    (h.len() == 4 && !h.starts_with('+')).then(|| u32::from_str_radix(&h, 16).ok())?
 }
 
 #[cfg(test)]

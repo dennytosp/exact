@@ -346,13 +346,6 @@ fn member<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     }
 }
 
-/// The four digits of a `\\u` escape.
-fn hex4(chars: &mut std::str::CharIndices<'_>) -> Option<u32> {
-    let hex: String = chars.by_ref().take(4).map(|(_, c)| c).collect();
-    // from_str_radix also accepts a leading plus sign.
-    (hex.len() == 4 && !hex.starts_with('+')).then(|| u32::from_str_radix(&hex, 16).ok())?
-}
-
 /// One JSON string at the head of `s`: its value, and how many bytes it took.
 fn string_at(s: &str) -> Option<(String, usize)> {
     let body = s.strip_prefix('"')?;
@@ -367,20 +360,9 @@ fn string_at(s: &str) -> Option<(String, usize)> {
                 'r' => out.push('\r'),
                 'b' => out.push('\u{8}'),
                 'f' => out.push('\u{c}'),
-                'u' => {
-                    let mut unit = hex4(&mut chars)?;
-                    if (0xD800..0xDC00).contains(&unit) {
-                        if chars.next()?.1 != '\\' || chars.next()?.1 != 'u' {
-                            return None;
-                        }
-                        let low = hex4(&mut chars)?;
-                        if !(0xDC00..0xE000).contains(&low) {
-                            return None;
-                        }
-                        unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
-                    }
-                    out.push(char::from_u32(unit)?);
-                }
+                'u' => out.push(exact_plan::value::json_unicode_escape(
+                    chars.by_ref().map(|(_, c)| c),
+                )?),
                 other => out.push(other),
             },
             other => out.push(other),
@@ -519,6 +501,12 @@ mod tests {
     }
 
     #[test]
+    fn a_surrogate_pair_in_a_key_preserves_later_members() {
+        let json = r#"{"\ud83d\ude80":0,"embedded":{"version":"1.0"}}"#;
+        assert_eq!(Delivery::default().with_compat(json).version, "1.0");
+    }
+
+    #[test]
     fn a_unicode_escape_in_a_compat_file_reads_as_json_spells_it() {
         let version = |text: &str| {
             Delivery::default()
@@ -527,7 +515,14 @@ mod tests {
         };
         assert_eq!(version(r"1.0 \u0041"), "1.0 A");
         assert_eq!(version(r"1.0 \ud83d\ude80"), "1.0 \u{1f680}");
-        for bad in [r"\u+041", r"\ud83d", r"\ud83d\u0041", r"\ude80"] {
+        for bad in [
+            r"\u+041",
+            r"\u-041",
+            r"\u041",
+            r"\ud83d",
+            r"\ud83d\u0041",
+            r"\ude80",
+        ] {
             assert_eq!(version(bad), "", "{bad}");
         }
     }
