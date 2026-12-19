@@ -674,13 +674,14 @@ where
         let font_before = session.root_font_preference();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
         let work_before = session.queued_terminal_work_count();
+        let mut args = vec![exact_plan::Value::str(chord)];
+        // The chord names the space key, and the event's `key` is the character it types.
+        let typed = chord
+            .strip_suffix("Space")
+            .map_or_else(|| chord.to_owned(), |held| format!("{held} "));
+        args.extend(crate::carried::parse_keyboard_event(&typed).map(|(_, event)| event));
         let changed = session
-            .dispatch_at(
-                slot,
-                exact_plan::EventKind::Key,
-                Some(exact_plan::Value::str(chord)),
-                None,
-            )
+            .dispatch_at_args(slot, exact_plan::EventKind::Key, &args, None)
             .map_err(|e| format!("key dispatch failed: {e:?}"))?;
         let routed = ROUTES && self.plan.router.is_some_and(|s| changed.contains(&s));
         if routed {

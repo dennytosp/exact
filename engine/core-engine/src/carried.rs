@@ -329,7 +329,7 @@ pub(super) fn hatch_payload(
 }
 
 /// Parse the wire keyboard record (`chord[\ncode\nrepeat[\nisComposing]]`).
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(exact_core_no_std)))]
 pub(super) fn parse_keyboard_event(payload: &str) -> Option<(String, exact_plan::Value)> {
     use exact_plan::Value;
     let mut lines = payload.split('\n');

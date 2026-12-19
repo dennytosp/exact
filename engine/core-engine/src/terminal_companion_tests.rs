@@ -103,6 +103,52 @@ component App
 }
 
 #[test]
+fn a_terminal_key_supplies_the_keyboard_event_an_action_declares() {
+    use exact_engine_api::{Answered, Question};
+    let source = "\
+component App
+  state last = \"\"
+  action onKey(k: string, e: KeyboardEvent)
+    last = k + \"[\" + e.key + \"]\" + (e.ctrlKey ? \" control\" : \"\") + (e.shiftKey ? \" shift\" : \"\")
+  view
+    column keydown=onKey
+      text last testId=\"last\"
+";
+    let plan = contract::compile(source).unwrap();
+    let mut engine: CoreEngine = CoreEngine::open_terminal(
+        plan,
+        1,
+        Box::new(Cell),
+        Viewport {
+            width: 640.,
+            height: 384.,
+            font: 16.,
+        },
+        exact_core_link::terminal(),
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let find = Question::Find {
+        test_id: "last".into(),
+    };
+    let Ok(Answered::Node(Some(node))) = engine.sync(find) else {
+        panic!("the text must be mounted");
+    };
+    for (chord, expected) in [
+        ("a", "a[a]"),
+        ("Control+c", "Control+c[c] control"),
+        ("Shift+Tab", "Shift+Tab[Tab] shift"),
+        ("Space", "Space[ ]"),
+    ] {
+        assert_eq!(engine.dispatch_terminal_key(None, None, chord), Ok(true));
+        assert_eq!(
+            engine.sync(Question::Text { node }),
+            Ok(Answered::Texts(vec![expected.into()]))
+        );
+    }
+}
+
+#[test]
 fn terminal_admission_refuses_ordinary_absolute_child_under_constrained_root() {
     let source = "\
 component App

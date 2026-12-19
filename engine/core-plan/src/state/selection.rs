@@ -15,7 +15,7 @@ pub(super) fn event_args(
         Pointerdown | Pointermove | Pointerup | Wheel | Historyswipe if remaining == 0 => 0,
         #[cfg(exact_geometry_observers)]
         Resize | Intersect => remaining,
-        Input | Change | Selectionchange => remaining,
+        Input | Change | Key | Selectionchange => remaining,
         Reorderdrop => remaining.max(2),
         _ => args.len(),
     };
