@@ -153,12 +153,12 @@ pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     ("kernel/style/src/style_tree.rs", "HEADER_START", StaticClass::Fixed),
     ("kernel/style/src/style_tree.rs", "TAB_BAR_START", StaticClass::Fixed),
     ("kernel/style/src/style_tree.rs", "SEGMENTED_START", StaticClass::Fixed),
-    ("kernel/style/src/style_tree.rs", "START_MASKS", StaticClass::Fixed),
     ("kernel/style/src/style_tree.rs", "TEXT_STYLE_STARTS", StaticClass::Fixed),
     ("kernel/style/src/style_tree.rs", "NEUTRAL_CONTROL_STARTS", StaticClass::Fixed),
     ("kernel/style/src/style_tree.rs", "WEB_CONTROL_START", StaticClass::Fixed),
     ("kernel/style/src/style_tree.rs", "WEB_BUTTON_START", StaticClass::Fixed),
     ("kernel/style/src/style_tree.rs", "WEB_PROJECTED_BUTTON_START", StaticClass::Fixed),
+    ("kernel/style/src/style_tree.rs", "START_MASKS", StaticClass::Fixed),
     ("kernel/style/src/timeline.rs", "LINKED", StaticClass::Fixed),
 ];
 

@@ -380,6 +380,7 @@ impl Found {
                     Some(crate::Seed::ExactForceFalsificationSample | crate::Seed::ExactLossySlot)
                 ) || self.exact.merges() <= 8
                     || self.exact.merges() % 16 == 0;
+                // A state the budget cut is indexed and not kept, so it has no path to replay.
                 if sample && existing_idx < self.states.len() {
                     self.check_merge_falsification(
                         existing_idx,
@@ -391,7 +392,7 @@ impl Found {
                 merged = Some(existing_idx);
             }
         }
-        // Both indexes remember cut states so each counts once. They have no replay path.
+        // Both indexes remember cut states so each counts once.
         let to = merged.unwrap_or(self.states.len());
         if to as u64 >= options.budget {
             self.cut += u64::from(merged.is_none());
