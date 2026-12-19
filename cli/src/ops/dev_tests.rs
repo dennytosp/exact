@@ -180,6 +180,37 @@ fn dev_server_serves_pages_routes_redirects_404_and_reload_script() {
 }
 
 #[test]
+fn dev_server_decodes_an_asset_path() {
+    let dir = temp_dir("encoded-asset");
+    fs::create_dir(dir.join("assets")).unwrap();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#;
+    fs::write(dir.join("assets/red bag.svg"), svg).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        "component Example:\n  view:\n    image \"assets/red bag.svg\" alt=\"Bag\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0)).unwrap();
+    let built = server.rebuild();
+    assert!(built.passed, "{}", built.summary);
+
+    let (_, _, html) = http_get(server.port(), "/");
+    let start = html.find("/assets/red").unwrap();
+    let end = start + html[start..].find(".svg").unwrap() + ".svg".len();
+    // A browser encodes the space before it asks.
+    let path = html[start..end].replace(' ', "%20");
+    let (status, _, body) = http_get(server.port(), &path);
+    assert_eq!((status, body.as_str()), (200, svg), "{path}");
+    for outside in ["/%2e%2e/app.json", "/assets%2f..%2f..%2fapp.json"] {
+        assert_eq!(http_get(server.port(), outside).0, 404, "{outside}");
+    }
+
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn dev_server_advances_version_on_error_and_recovers_on_fix() {
     let dir = temp_dir("error-recover");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
