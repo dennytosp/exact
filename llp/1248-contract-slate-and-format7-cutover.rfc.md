@@ -58,6 +58,7 @@ A block colon ends the element header, even when indented attributes follow it. 
    - Strictly `+2` ASCII spaces per indent level; trailing `:` opens an indented block (`component App:`, `view:`, `style Card:`, `routes nav:`, `if cond:`, `elif cond:`, `else:`, `for x in xs key=k:`, `row(...):`).
    - Inside `(...)`, `[...]`, and `{...}`, newlines and indentation are insignificant.
    - `/-` slashdash discards one declaration, attribute, or view subtree. Comments use `//`.
+   - A template ends on the same line it starts. Refuse a line comment inside `${…}` at the `//` because it would hide the rest of the expression. In quoted strings and template text, `//` stays literal.
 2. **Type, enum, function, data, and route declarations:**
    - Record types (lowering to `ShapeDecl`): `type Ticket = { id: string, customer: string, totalCents: number }` (single-line or multi-line; optional trailing comma; `where` refinements supported).
    - Enums (lowering to `EnumDecl`): `enum Draft = Clean | Editing(noteId: Id<Note, string>, text: string)` (inline or indented `|` variants).
