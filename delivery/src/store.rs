@@ -279,14 +279,20 @@ impl Delivery {
             if trust.root_version > self.bootstrap.root_version {
                 if let Some(end) = roots.iter().position(|r| *r == trust.root_bytes) {
                     if end != 0 {
-                        verify_root_chain(
+                        match verify_root_chain(
                             &self.bootstrap,
                             update.now,
                             &roots[..=end],
                             &RingEd25519Verifier,
                             Default::default(),
                         )
-                        .map_err(|e| Error::Trust(e.error))?;
+                        .map_err(|e| e.error)
+                        {
+                            // An expired root still verifies its successor (LLP 1193 D1).
+                            // `stage_update` checks the expiry of the root the chain ends on.
+                            Ok(_) | Err(exact_trust::TrustError::RootExpired { .. }) => {}
+                            Err(error) => return Err(Error::Trust(error)),
+                        }
                     }
                     update.root_chain = &roots[end + 1..];
                 }

@@ -456,3 +456,39 @@ fn seeded_discovery_resumes_only_a_verified_published_prefix() {
         Err(Error::Trust(TrustError::VersionJump { .. }))
     ));
 }
+
+#[test]
+fn a_published_chain_renews_an_accepted_root_that_has_expired() {
+    let f = Fixture::new();
+    let mut root = f.root.clone();
+    let mut successor = |expires_at| {
+        root.version += 1;
+        root.expires_at = expires_at;
+        f.sign(&exact_trust::serialize_root(&root))
+    };
+    let second = successor(NOW + 100);
+    let third = successor(NOW + 1);
+    let fourth = successor(NOW + 100);
+    let chain = [second.as_slice(), third.as_slice(), fourth.as_slice()];
+    let mut store = f.open();
+    let signed = f.signed(1, &f.manifest(&[("plan", b"first")]));
+    let mut current = signed.input();
+    current.root_chain = &chain[..2];
+    store.stage_published_update(current, SCHEMA).unwrap();
+
+    let signed = f.signed(2, &f.manifest(&[("plan", b"second")]));
+    let mut expired = signed.input();
+    expired.now = Some(NOW + 1);
+    expired.root_chain = &chain[..2];
+    assert!(matches!(
+        store.stage_published_update(expired, SCHEMA),
+        Err(Error::Trust(TrustError::RootExpired { version: 3, .. }))
+    ));
+    let mut renewed = signed.input();
+    renewed.now = Some(NOW + 1);
+    renewed.root_chain = &chain;
+    let id = store
+        .stage_published_update(renewed, SCHEMA)
+        .expect("an expired accepted root must still verify its successor");
+    assert_eq!(id.sequence, 2);
+}
