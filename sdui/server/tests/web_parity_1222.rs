@@ -502,7 +502,7 @@ fn seeded_rust_vs_published_js_wire_admission_eval_and_event_parity_holds() {
     let script = r##"
 import fs from "node:fs";
 import { decodeFrame, patchWidgetDom, patchRemoteDom, applyRemoteSlotDelta, MAGIC_X3RS, MAGIC_X3WD } from "./host-core.mjs";
-import { WidgetCellGraph } from "./cell-graph.mjs";
+import { WidgetCellGraph, formatNumber } from "./cell-graph.mjs";
 
 // Minimal DOM-compatible mock (setting textContent clears children just like real DOM!).
 function makeDoc() {
@@ -592,7 +592,7 @@ const rRoot = doc.createElement("div");
 rRoot.ownerDocument = doc;
 const rSk = decodeFrame(new Uint8Array(fx.remoteIslandSkel), MAGIC_X3RS);
 const rDl = decodeFrame(new Uint8Array(fx.remoteIslandDelta), MAGIC_X3RS);
-patchRemoteDom(rRoot, rSk, { RegIsl: (host) => { host.appendChild(doc.createElement("span")); } });
+patchRemoteDom(rRoot, rSk, { RegIsl: (host) => { host.appendChild(doc.createElement("span")); } }, null, { formatNumber });
 const applied = applyRemoteSlotDelta(rRoot, rDl);
 if (!applied) throw new Error("Expected remote delta to apply cleanly");
 const piText = rRoot._x3state.nodes.get(3).el.textContent;
@@ -646,11 +646,11 @@ fn seeded_cross_host_push_missed_delta_action_and_cold_reconnect_replay_parity()
     let phase1_bytes: Vec<u8> = sub0.catchup_frames.concat();
 
     // Phase 2: Disconnect at seq=0; another client mutates slot_a="A1" (seq=1),
-    // then our client clicks action updating slot_b="B2" (seq=2) while sending last_seq=0!
+    // then our client clicks action updating slot_b=1.005 (seq=2) while sending last_seq=0!
     hub.update_session("main", &[("slot_a", ScalarValue::Str("A1".into()))])
         .unwrap();
     let (_, d2) = hub
-        .update_session("main", &[("slot_b", ScalarValue::Str("B2".into()))])
+        .update_session("main", &[("slot_b", ScalarValue::Number(1.005))])
         .unwrap();
     let d2_bytes = d2.map(|(_, b)| b);
     let (_, phase2_action_bytes) = hub
@@ -664,7 +664,7 @@ fn seeded_cross_host_push_missed_delta_action_and_cold_reconnect_replay_parity()
         .unwrap();
 
     // Phase 3: Server reverts slot_a back to default "A0" (seq=3); client does a cold reconnect
-    // (checkpoint omits reverted slot_a, sending only slot_b="B2" at seq=3).
+    // (checkpoint omits reverted slot_a, sending only slot_b=1.005 at seq=3).
     hub.update_session("main", &[("slot_a", ScalarValue::Str("A0".into()))])
         .unwrap();
     let sub3 = hub.subscribe("main", None, None, 0);
@@ -732,14 +732,14 @@ fn seeded_cross_host_push_missed_delta_action_and_cold_reconnect_replay_parity()
     remote
         .feed_stream_bytes(&mut host.session, &mut host.arenas, 2, &phase2_action_bytes)
         .unwrap();
-    assert_eq!(remote.visible_texts(), vec!["A1", "B2", "Act"]);
+    assert_eq!(remote.visible_texts(), vec!["A1", "1.01", "Act"]);
     assert_eq!(remote.resume_cursor(), (true, epoch, skel_id, 2));
 
     remote.begin_push_connection(3, epoch).unwrap();
     remote
         .feed_push_chunk(&mut host.session, &mut host.arenas, 3, &phase3_bytes)
         .unwrap();
-    assert_eq!(remote.visible_texts(), vec!["A0", "B2", "Act"]);
+    assert_eq!(remote.visible_texts(), vec!["A0", "1.01", "Act"]);
     assert_eq!(remote.resume_cursor(), (true, epoch, skel_id, 3));
 
     // Drive exact published Web `surface-host.mjs` + `host-core.mjs` through the SAME 3 phases!
@@ -876,7 +876,7 @@ ctl.cancel();
 assertEq("phase2.header.lastSeq", capturedHeaders["X-Exact-Last-Seq"], "0");
 assertEq("phase2.header.epoch", capturedHeaders["X-Exact-Push-Epoch"], fx.epoch);
 assertEq("phase2.header.skel", capturedHeaders["X-Exact-Skeleton-Id"], fx.skelId);
-assertEq("phase2.texts", visibleTexts(), ["A1", "B2", "Act"]);
+assertEq("phase2.texts", visibleTexts(), ["A1", "1.01", "Act"]);
 assertEq("phase2.cursor", [String(root._x3state.pushEpoch), String(root._x3state.skeletonId), String(root._x3state.lastSeq)], [fx.epoch, fx.skelId, "2"]);
 
 // Phase 3: Cold reconnect after server reverts slot_a="A0" (seq=3).
@@ -896,7 +896,7 @@ const sub3 = subscribeRemotePush(root, "/api/stream", {
 });
 await phase3Done;
 sub3.cancel();
-assertEq("phase3.texts", visibleTexts(), ["A0", "B2", "Act"]);
+assertEq("phase3.texts", visibleTexts(), ["A0", "1.01", "Act"]);
 assertEq("phase3.cursor", [String(root._x3state.pushEpoch), String(root._x3state.skeletonId), String(root._x3state.lastSeq)], [fx.epoch, fx.skelId, "3"]);
 
 // Phase 4: Web mountRemoteSurface finite streams MUST fail atomically on bad Done, bad SlotDelta,
@@ -923,7 +923,7 @@ for (const [label, bytes, wantErr] of [
   }
   ctl4.cancel();
   assertEq(`phase4.${label}.err`, err, wantErr);
-  assertEq(`phase4.${label}.texts`, visibleTexts(), ["A0", "B2", "Act"]);
+  assertEq(`phase4.${label}.texts`, visibleTexts(), ["A0", "1.01", "Act"]);
   assertEq(`phase4.${label}.cursor`, [String(root._x3state.pushEpoch), String(root._x3state.skeletonId), String(root._x3state.lastSeq)], [fx.epoch, fx.skelId, "3"]);
 }
 console.log("REPLAY_OK");

@@ -195,7 +195,7 @@ function setTxt(el, sk, x) {
   else if (sk === 4) (i || el).setAttribute("aria-label", x);
   else if (sk === 5) el.title = x;
 }
-const fmtS = (s) => s?.k ? String(s.v ?? "") : isFinite(s?.v) ? String(+s.v.toFixed(2) || 0) : "\u2014";
+const fmtS = (s, f) => s.k ? String(s.v) : f(s.v);
 
 export function verifyServerAction(a, op) {
   if (a?.kind !== 2) E("InvalidTag");
@@ -299,7 +299,7 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
       slot?.replaceChildren();
     } else {
       el = mkEl(doc, n, ps);
-      for (const a of n.attrs) if (a.at === 0 && a.expr?.t === 0) setTxt(el, a.sink, fmtS(a.expr.v));
+      for (const a of n.attrs) if (a.at === 0 && a.expr?.t === 0) setTxt(el, a.sink, fmtS(a.expr.v, op?.formatNumber));
       if (n.action?.kind === 2 && oa) el.addEventListener("click", () => { verifyServerAction(n.action, op); oa(n.action.name, n.action.digest, el); });
     }
     els[i] = slot || el;
@@ -307,7 +307,7 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
     (els[n.parent] || fg).appendChild(el);
   }
   rt._x3islands = nx;
-  rt._x3state = { hasSkeleton: true, skeletonId: sid, version: sk.version, lastSeq: 0n, pushEpoch: pv?.pushEpoch ?? 0n, digest: op?.envelopeDigest ?? pv?.digest ?? null, nodes: nm };
+  rt._x3state = { hasSkeleton: true, skeletonId: sid, version: sk.version, lastSeq: 0n, pushEpoch: pv?.pushEpoch ?? 0n, digest: op?.envelopeDigest ?? pv?.digest ?? null, nodes: nm, formatNumber: op?.formatNumber };
   rt.replaceChildren(fg);
 }
 
@@ -319,7 +319,7 @@ export function applyRemoteSlotDelta(rt, dl) {
   const tg = dl.patches.map(([i, v]) => {
     const e = st.nodes.get(i);
     if (!e || ![4, 5, 6, 129].includes(e.kind)) E("InvalidTag");
-    return e.el ? [e.el._v || e.el, fmtS(v)] : 0;
+    return e.el ? [e.el._v || e.el, fmtS(v, st.formatNumber)] : 0;
   });
   st.lastSeq = dl.seq;
   for (const r of tg) if (r && r[0].textContent !== r[1]) r[0].textContent = r[1];

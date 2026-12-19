@@ -180,6 +180,7 @@ export async function mountRemoteSurface(host, url, opts = {}) {
   const actionOpts = {
     envelopeDigest: opts.envelopeDigest ?? null,
     allowedActions: opts.allowedActions ?? null,
+    formatNumber,
   };
 
   const makeHeaders = (extra = {}) => {
@@ -415,6 +416,7 @@ export function subscribeRemotePush(host, pushUrl, opts = {}) {
   const actionOpts = {
     envelopeDigest: opts.envelopeDigest ?? null,
     allowedActions: opts.allowedActions ?? null,
+    formatNumber,
   };
   let highest = {
     epoch: host._x3state?.pushEpoch ?? 0n,
