@@ -1140,6 +1140,16 @@ fn covered_source_fades_without_springing_to_zero() {
             visual.opacity < 1. && visual.dx.abs() < 0.01,
             "covered source used as spring destination: {visual:?}"
         );
+        let mut shown = visual.opacity;
+        for frame in 1..60 {
+            reorder.advance(0.13 + f64::from(frame) / 60., &mut engine);
+            let Some(visual) = reorder.lifted_visual(&engine) else {
+                break;
+            };
+            shown = visual.opacity;
+        }
+        assert_eq!(reorder.phase(), ReorderPhase::Idle);
+        assert!(shown < 0.05, "the copy vanished at opacity {shown}");
     }
 }
 
@@ -1458,3 +1468,4 @@ fn screen_reader_moves_only_offer_and_commit_known_gaps() {
 }
 
 mod clipping;
+mod landing;
