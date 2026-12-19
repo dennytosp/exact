@@ -47,6 +47,10 @@ impl Key {
             "End" => Key::Named("End"),
             "PageUp" => Key::Named("PageUp"),
             "PageDown" => Key::Named("PageDown"),
+            "F1" => Key::Named("F1"),
+            "F2" => Key::Named("F2"),
+            "F3" => Key::Named("F3"),
+            "F4" => Key::Named("F4"),
             "Space" => Key::Char(' '),
             s => {
                 if let Some(rest) = s
@@ -408,11 +412,23 @@ impl vte::Perform for State {
             (intermediates, action, p.as_slice())
         {
             let base = match *code {
-                13 => Some("Enter".to_string()),
+                // The keypad has codes of its own, 57399 to 57427.
+                13 | 57414 => Some("Enter".to_string()),
                 9 => Some("Tab".to_string()),
                 27 => Some("Escape".to_string()),
                 127 => Some("Backspace".to_string()),
                 32 => Some("Space".to_string()),
+                57417 => Some("ArrowLeft".to_string()),
+                57418 => Some("ArrowRight".to_string()),
+                57419 => Some("ArrowUp".to_string()),
+                57420 => Some("ArrowDown".to_string()),
+                57421 => Some("PageUp".to_string()),
+                57422 => Some("PageDown".to_string()),
+                57423 => Some("Home".to_string()),
+                57424 => Some("End".to_string()),
+                57426 => Some("Delete".to_string()),
+                // The protocol numbers every other functional key in this private-use range.
+                57344..=63743 => None,
                 c => char::from_u32(u32::from(c)).map(|ch| ch.to_string()),
             };
             if let Some(base) = base {
@@ -427,6 +443,9 @@ impl vte::Perform for State {
             'D' => Some("ArrowLeft"),
             'H' => Some("Home"),
             'F' => Some("End"),
+            'P' => Some("F1"),
+            'Q' => Some("F2"),
+            'S' => Some("F4"),
             'Z' => {
                 self.out.push(TermInput::Key(Key::BackTab));
                 return;
@@ -437,6 +456,10 @@ impl vte::Perform for State {
                 4 | 8 => Some("End"),
                 5 => Some("PageUp"),
                 6 => Some("PageDown"),
+                11 => Some("F1"),
+                12 => Some("F2"),
+                13 => Some("F3"),
+                14 => Some("F4"),
                 _ => None,
             },
             _ => None,
@@ -556,5 +579,27 @@ mod tests {
             [TermInput::Paste(s)] => assert_eq!(s.len(), MAX_PASTE_BYTES),
             other => panic!("expected single capped paste, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn kitty_keypad_and_function_keys_are_named_and_never_typed() {
+        let mut decoder = Decoder::new();
+        for (bytes, key) in [
+            ("\x1b[57414u", Key::Named("Enter")),
+            ("\x1b[57417u", Key::Named("ArrowLeft")),
+            ("\x1b[57426;5u", Key::Chord("Control+Delete".into())),
+            ("\x1b[P", Key::Named("F1")),
+            ("\x1b[1;2Q", Key::Chord("Shift+F2".into())),
+            ("\x1b[13~", Key::Named("F3")),
+            ("\x1b[S", Key::Named("F4")),
+        ] {
+            assert_eq!(
+                decoder.feed(bytes.as_bytes()),
+                [TermInput::Key(key)],
+                "{bytes:?}"
+            );
+        }
+        // Menu has no name here.
+        assert!(decoder.feed(b"\x1b[57363u").is_empty());
     }
 }
