@@ -83,6 +83,17 @@ mod host_session {
         session.open_asset("main.plan").unwrap()
     }
 
+    /// A release behind one root rotation, as a static origin serves it to every installed copy.
+    fn after_rotation(fixture: &Fixture, sequence: u64, plan: &[u8]) -> serde_json::Value {
+        let mut root = fixture.root.clone();
+        root.version += 1;
+        let rotated = String::from_utf8(fixture.sign(&serialize_root(&root))).unwrap();
+        let signed = fixture.signed(sequence, &fixture.manifest(&[("main.plan", plan)]));
+        let mut value: serde_json::Value = serde_json::from_slice(&metadata(&signed)).unwrap();
+        value["root_chain"] = serde_json::json!([rotated]);
+        value
+    }
+
     #[test]
     fn launch_accepts_an_expired_embedded_root_offline() {
         let fixture = Fixture::new();
@@ -269,6 +280,53 @@ mod host_session {
             session.stage_metadata_json(&serde_json::to_vec(&with_now).unwrap(), NOW),
             Err(Error::Json(_))
         ));
+    }
+
+    #[test]
+    fn streamed_updates_accept_a_root_rotation_the_store_already_holds() {
+        let fixture = Fixture::new();
+        let mut session = launch(&fixture);
+        let first = serde_json::to_vec(&after_rotation(&fixture, 1, b"v1")).unwrap();
+        session.stage_metadata_json(&first, NOW).unwrap();
+        drop(session);
+
+        // The transfer stopped before its blobs, so the next launch fetches the same document.
+        let mut session = launch(&fixture);
+        let (id, missing) = session
+            .stage_metadata_json(&first, NOW)
+            .expect("an interrupted update must resume past its accepted root");
+        assert_eq!(missing, vec![common::blob(b"v1")]);
+        session
+            .stage_blob_reader(id, missing[0].sha256, &b"v1"[..])
+            .unwrap();
+        session.activate(id, || Some(NOW)).unwrap();
+        drop(session);
+
+        let mut session = launch(&fixture);
+        assert_eq!(asset(&session), b"v1");
+        let next = serde_json::to_vec(&after_rotation(&fixture, 2, b"v2")).unwrap();
+        let (id, _) = session.stage_metadata_json(&next, NOW).unwrap();
+        assert_eq!(id.sequence, 2);
+    }
+
+    #[test]
+    fn bundled_updates_accept_a_root_rotation_the_store_already_holds() {
+        let fixture = Fixture::new();
+        let mut session = launch(&fixture);
+        let bundle = |sequence, plan: &[u8]| {
+            let mut value = after_rotation(&fixture, sequence, plan);
+            let digest = exact_delivery::encode_hex(common::blob(plan).sha256);
+            value["blobs"] = serde_json::json!({ digest: plan.to_vec() });
+            serde_json::to_vec(&value).unwrap()
+        };
+        session
+            .stage_and_activate_json(&bundle(1, b"v1"), NOW, || Some(NOW))
+            .unwrap();
+        let id = session
+            .stage_and_activate_json(&bundle(2, b"v2"), NOW, || Some(NOW))
+            .expect("a release after the rotation must install");
+        drop(session);
+        assert_eq!(launch(&fixture).active_release(), ActiveRelease::Staged(id));
     }
 
     #[test]

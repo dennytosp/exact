@@ -500,7 +500,9 @@ impl HostSession {
             targets: meta.targets.as_bytes(),
             manifest: meta.manifest.as_bytes(),
         };
-        let id = self.store.stage_update(update, self.schema_version)?;
+        let id = self
+            .store
+            .stage_published_update(update, self.schema_version)?;
         let missing = self.store.missing_blobs_importing_embedded(id)?;
         Ok((id, missing))
     }
@@ -620,7 +622,9 @@ impl HostSession {
     ) -> Result<ReleaseId> {
         require_clock(update.now)?;
         let manifest_bytes = update.manifest;
-        let id = self.store.stage_update(update, self.schema_version)?;
+        let id = self
+            .store
+            .stage_published_update(update, self.schema_version)?;
         let manifest: BundleManifest = serde_json::from_slice(manifest_bytes)?;
         let declared: BTreeSet<BlobDigest> = manifest.assets.values().map(|b| b.sha256).collect();
         for digest in blobs.keys() {
