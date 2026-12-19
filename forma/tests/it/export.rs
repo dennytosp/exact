@@ -971,6 +971,43 @@ fn an_edit_to_a_part_the_token_cannot_hold_is_reported() {
     assert!(import.ops.is_empty(), "{:?}", import.ops);
 }
 
+#[test]
+fn an_unsupported_edit_names_its_context_and_field() {
+    const KINDS: &str = "forma kinds
+
+theme
+  type.body = 16px/1.5 Inter
+  glow: text-shadow = 1px 1px 2px #000000
+  card: box-shadow = 1px 1px 2px #000000
+";
+    let (text, mut doc) = exported(KINDS);
+    context(&mut doc, "light")["type"]["body"]["$value"]["letterSpacing"]["value"] = 1.into();
+    context(&mut doc, "dark")["glow"]["$value"]["spread"]["value"] = (-1).into();
+    for c in ["light", "dark"] {
+        context(&mut doc, c)["card"]["$value"]["spread"]["value"] = 3.into();
+    }
+    let import = reimport(&doc.to_string(), &[text], KINDS, &vocab()).unwrap();
+    assert_eq!(import.unmapped.len(), 2, "{:?}", import.unmapped);
+    for (name, side, field) in [
+        ("glow", "dark", "spread"),
+        ("type.body", "light", "letterSpacing"),
+    ] {
+        assert!(
+            import
+                .unmapped
+                .iter()
+                .any(|u| u.name == name && u.block == side && u.why.contains(field)),
+            "{:?}",
+            import.unmapped
+        );
+    }
+    assert!(
+        matches!(import.ops.as_slice(), [Op::SetToken { name, value, .. }] if name == "card" && value.contains("2px 3px")),
+        "{:?}",
+        import.ops
+    );
+}
+
 /// a reprinted file with an edit keeps a type's text style; a
 /// line height edited over a unit's placeholder is taken; a `currentcolor` shadow given a
 /// colour takes it; an edit to one side of an axis under scheme=dark, which a length cannot
