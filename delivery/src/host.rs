@@ -503,8 +503,7 @@ impl HostSession {
         let id = self
             .store
             .stage_published_update(update, self.schema_version)?;
-        let missing = self.store.missing_blobs_importing_embedded(id)?;
-        Ok((id, missing))
+        Ok((id, self.store.missing_blobs_importing_embedded(id)?))
     }
 
     /// Phase 2 of streaming staging: streams one missing blob directly from `reader`,
@@ -627,13 +626,10 @@ impl HostSession {
             .stage_published_update(update, self.schema_version)?;
         let manifest: BundleManifest = serde_json::from_slice(manifest_bytes)?;
         let declared: BTreeSet<BlobDigest> = manifest.assets.values().map(|b| b.sha256).collect();
-        for digest in blobs.keys() {
-            if !declared.contains(digest) {
-                return Err(Error::UnexpectedBlob);
-            }
+        if !blobs.keys().all(|digest| declared.contains(digest)) {
+            return Err(Error::UnexpectedBlob);
         }
-        let missing = self.store.missing_blobs_importing_embedded(id)?;
-        for blob in missing {
+        for blob in self.store.missing_blobs_importing_embedded(id)? {
             let bytes = blobs.get(&blob.sha256).ok_or(Error::MissingBlobs)?;
             self.store.stage_blob(id, blob.sha256, bytes.as_slice())?;
         }
