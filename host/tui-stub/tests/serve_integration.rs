@@ -59,6 +59,24 @@ fn read_unmasked_ws_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
     (opcode, payload)
 }
 
+/// Upgrade without an `Origin`, as a client outside a browser does.
+fn open_ws(port: u16) -> TcpStream {
+    let mut ws = TcpStream::connect(("127.0.0.1", port)).expect("connect ws");
+    ws.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let req = format!(
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    );
+    ws.write_all(req.as_bytes()).unwrap();
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        ws.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    assert!(head.starts_with(b"HTTP/1.1 101"));
+    ws
+}
+
 #[test]
 fn tui_serve_http_security_deferred_upgrade_and_latest_binary_ws() {
     let contract_src = r#"
@@ -68,13 +86,14 @@ type Info = {
   binMsgs: number,
   lastBin: number,
   bindErr: bool,
+  tinyPort: number,
 }
 
 component App:
   resource info = getInfo() as shape Info
   view:
     column width="100%" height="100%":
-      text `port=${info.port} text=${info.textMsgs} bin=${info.binMsgs} last=${info.lastBin} err=${info.bindErr}`
+      text `port=${info.port} text=${info.textMsgs} bin=${info.binMsgs} last=${info.lastBin} err=${info.bindErr} tiny=${info.tinyPort}`
 "#;
 
     let tmp_contract = std::env::temp_dir().join(format!(
@@ -144,6 +163,12 @@ const srv = tui.serve(
   },
 );
 
+// Any text longer than four bytes is over this server's buffer limit.
+const tiny = tui.serve(
+  { port: 0, maxBufferedBytes: 4 },
+  (req) => tui.upgradeWebSocket(req).response,
+);
+
 // Verify EADDRINUSE throws synchronously when re-binding the exact same port.
 try {
   tui.serve({ hostname: "127.0.0.1", port: srv.port }, () => new Response("dup"));
@@ -152,7 +177,7 @@ try {
 }
 
 export function getInfo() {
-  return { port: boundPort || srv.port, textMsgs, binMsgs, lastBin, bindErr };
+  return { port: boundPort || srv.port, textMsgs, binMsgs, lastBin, bindErr, tinyPort: tiny.port };
 }
 "#;
 
@@ -304,7 +329,26 @@ export function getInfo() {
     assert_eq!(op2, 2);
     assert_eq!(p2, vec![42]);
 
-    drop(ws);
+    // The server answers a Close with the same code (RFC 6455 §5.5.1), then ends the connection.
+    send_masked_ws_frame(&mut ws, 8, &1000u16.to_be_bytes());
+    let closed = (8, 1000u16.to_be_bytes().to_vec());
+    assert_eq!(read_unmasked_ws_frame(&mut ws), closed);
+    assert_eq!(ws.read(&mut byte).unwrap(), 0);
+
+    // 7. A message over the buffer limit is refused with a Close frame that says so.
+    let tiny_port: u16 = screen
+        .split("tiny=")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("missing tiny port in screen:\n{screen}"));
+    let mut ws = open_ws(tiny_port);
+    send_masked_ws_frame(&mut ws, 1, b"hello");
+    let mut refusal = 1009u16.to_be_bytes().to_vec();
+    refusal.extend_from_slice(b"buffer limit");
+    assert_eq!(read_unmasked_ws_frame(&mut ws), (8, refusal));
+    send_masked_ws_frame(&mut ws, 8, &1009u16.to_be_bytes());
+    assert_eq!(ws.read(&mut byte).unwrap(), 0);
 
     // Settle UI and verify JS observed the text + binary messages
     wait_for_async_settle(&mut host, Duration::from_secs(2)).expect("final settle");
