@@ -384,6 +384,18 @@ the version once and apply writes in receipt order, including repeated
 writes to a slot. Placing 16 unchanged labels needs at most one receipt
 allocation (`keyed_placement_reuses_the_edits_for_publication`).
 
+When a keyed append outgrows the row buffer, reserve its replacement
+before commit. Move the kept prefix once and place the new rows by
+their final positions. Surviving runs already in order need no move
+selection. Growing 1,024 rows by one peaks below 576 KiB in
+`bench_core_plan_boot_and_rows`. The position index, slots and label
+subscriptions must still agree after reordering and trimming.
+
+Keep implicit list padding once per region program. A declaration
+selects only the defaults its author left unspecified. With eight empty
+lists of four row declarations each, padding retains at most four
+extra allocations (`padded_rows_share_their_defaults`).
+
 Count the bindings that each occurrence retains when building the declaration.
 Text and test identity have their own slots. Reserve just the remaining count
 for the row, including zero (`seeded_bound_field_capacity_excludes_text_and_test_id`).
@@ -583,8 +595,9 @@ width change. Rolling back either restores the complete driver
 A keyed tree walk keeps the last published slot in each of 32
 buckets indexed by declaration. A changed block may reuse that slot's
 computed style only if both slots are live and their layout kind,
-style program, selector state, inline operands and inherited inputs
-match. The slots must share a parent or their parents must share the
+style program, inline operands and inherited inputs match. If the
+program reads any selector state, both states must match in full.
+The slots must share a parent or their parents must share the
 same computed style. A collision can cost a miss. Each box still
 updates its own subscriptions, descendants, geometry and undo record.
 The walk discards the slot references when it ends.
@@ -600,14 +613,16 @@ published slot with matching fields, values and declaration boundary.
 Keep these operands separate from the computed style so a different
 parent can still supply different inherited values. A single entering
 row needs no shared block for its children. For 24 equal wrappers with
-one child each and one exceptional child height, resolve four operands
+one child each and one exceptional child height, appending or
+prepending the wrappers must resolve four operands
 and compute four styles. A failed edit must leave both children unchanged
 and a later edit must affect only its target
 (`prepared_mounts_compute_only_changed_declarations`).
 
 The repeated row test changes one height and then restores it. At
-both 12 and 120 rows, the first row, each height change and the last
-child need four cascades in total. Distinct widths need one per row.
+both 12 and 120 rows, the first row and the two changes need three
+cascades in total. No rule reads the last-child flag. Distinct widths
+need one cascade per row.
 Separate checks cover stale slots, different programs, inherited
 colors, hover and rollback.
 
@@ -802,6 +817,8 @@ Four rules hold for every turn the core's public turn interface admits, each wit
 - **The head stays only when nothing a host is given changed** (`1190/quiet-head`). The reader's epoch, the scene base's head, advances in a committed turn that changes a node's record or a child order, and a turn that leaves every record and order as it was keeps the head and the pending delta too, so no revision names its own base. The rule claims that one direction: two records can present the same, an overflow value that yields the clip a box's own frame gives, or an inset side whose shade equals its colour, and a turn between them may advance the head; the laws do not require it to stay. What a host can see is one record, `TextNode` with its `LayoutOutput`, and beside it, for a node that has either, its `Extended` border paint and scroll bounds, which the reader holds apart so that a node with neither pays nothing: the head compares them, a revision is composed from them, its bytes encode all of them and their size counts them, a typed reader of a revision in flight is given the ones it froze (`SceneDelta::record_extended`), and the host's paint and clip are built from them alone. A pending update knows its original's border and scroll bounds exactly at its first edit and past it only whether the original had either, so an update of such a node is never taken for its original and a later turn that restores it publishes it once more. Beside the frame, colour, font and presentation, the host is given the border as a paint is built from it, each painted side's width and its light and dark colour (an inset side's shade, the box's written colour, or a role the scene cannot carry), and the scroll bounds the solver settled, from which the clip and the furthest offset are built. A width that rounds to the same layout units is a change, and so is a scroll port that moves inside a kept frame. A record's layout carries its border and scroll bounds behind a byte that says which follows, flagged `0x10` on the record's tag. Under typography it also carries the first line's baseline, which a host's text style is given and the head compares, after the frame and before that byte, and its size counts the 4 bytes. Every other field the head compares is written too; the layout-unit font size, where a precise size replaces it, is the precise size's rounding, so the bytes carry it in that size. A parent's order is compared, after all the turn's splices on it, with the order the turn began with: a staged splice is no change in itself, because a host holding the base was shown that order, and a child made and removed or an order moved and restored must not refuse its next edit. That second composition of a parent whose length the turn kept is counted, each edit composed and each inserted child compared (`orders_recomposed`), and the structural cost row bounds it: none for an insert or a removal, three for a move. A read, an equal write, a source no shown node reads, a second holder or a release of a shown binding, and a child made and removed keep the head, so a keyed edit applied against a base held across them is accepted. A receipt held across an accepted edit of its collection is refused with `StaleBase`, whether or not that edit moved the head: an edit can write a field no host is shown and keep the head, and a held update accepted after it would write the old value back, while a refusal the host can retry on a fresh read is safe.
 - **An edit list has no step that replays** (`1190/splice-replay`). `coalesce_splices` refuses with `StaleBase` a list whose output head is not past its input head (C4), on its first call; an accepted list resubmitted on the base it returns is refused the same way. The core's own lists carry the turn's epoch, one past the base they read.
 - **A mount takes only a container** (`1190/mount-container`). `mount_collection` refuses with `TypeMismatch` a live slot laid out as a text and one not laid out at all, by the rule a window's root is held to.
+
+On the Android canvas, an editor's vertical scroll margins can change while its frame and text stay fixed. Keep both resolved lengths beside its content insets for change detection. An editor has no scrollport of its own in layout, so the margins fit in the two vertical edge slots of the existing layout extension. Clearing the margins alone must reach the focused editor (LLP 1246.000 D4).
 
 A scroll view or list keeps its own indicator setting alongside scroll snap for change detection. A new width can advance the scene head at unchanged geometry. Emit `scrollbarHidden` for `none`, `scrollbarThin` for `thin` and neither flag for `auto` or an absent setting. The indicator choice does not enter the layout comparison or propagate to children. Bits 4 and 5 of the layout extension byte carry the width directly (0 for auto, 1 for thin, 2 for hidden). The wire reader rejects 3 and any reserved high bit. Keep the length of the lower four sections independent of the width.
 
@@ -1231,6 +1248,18 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
+A keyed item can also keep the children of a conditional container.
+The item owns no local slots and contains just one two-way conditional.
+Each arm has one fixed container and can own local slots. When the item
+needs work, evaluate the condition and the selected container again.
+A change of item value or arm discards the saved children. So does any
+local write during this replay, since an event handler can capture an
+enclosing local without reading it for display. A partially rendered
+item keeps its place in the loop and places its changed children inside
+the container. The hover case skips at least 13 nodes on a display
+change beside a conditional header and agrees with a full render after
+switching arms (`a_display_change_after_hover_reuses_clean_children`).
+
 A window beside the loop keeps its own charge and subscriptions. In a
 30-item loop, changing two flags skips the other 28 three-node rows.
 A conditional with one container and an empty alternative can keep that
@@ -1445,8 +1474,12 @@ the rank computed from the node itself
 
 During a list refill, index a published row by slot and check its
 generation before using the stored position. Keep colliding generations
-under their full identities. Layout pages likewise compare the full key
-when a recycled node shares an index with a live node.
+under their full identities. Moving or retiring one generation leaves
+the others and any earlier snapshot intact. A retired identity cannot
+move the replacement
+(`published_positions_distinguish_overlapping_generations_after_recycling`).
+Layout pages likewise compare the full key when a recycled node
+shares an index with a live node.
 
 When a list sheds rows at one end and creates rows at the other, compare
 the overlapping child numbers directly. If they match, publish the two
