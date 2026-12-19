@@ -244,6 +244,26 @@ letterSpacing = "bad"
 wordSpacing = "-1.5px"
 ? wordSpacing => -1.5px
 
+## font and spacing read and write numbers as CSS does
+font = "0 serif"
+? font => 0px serif
+font = "1e2 12px serif"
+? font => 100 12px serif
+font = "500.6 12px serif"
+? font => 500 12px serif
+font = "1.px serif"
+font = "12px/1. serif"
+? font => 500 12px serif
+font = "10pt serif"
+? font => 13.3333px serif
+font = "100.0625px serif"
+? font => 100.063px serif
+letterSpacing = "3px"
+letterSpacing = "1.em"
+? letterSpacing => 3px
+wordSpacing = "1.px"
+? wordSpacing => 0px
+
 ## stage 2: shadows ignore invalid values
 ? shadowColor => rgba(0, 0, 0, 0)
 shadowColor = "red"

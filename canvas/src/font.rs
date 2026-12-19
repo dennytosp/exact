@@ -14,6 +14,7 @@
 //! the web; the replayer draws with the same engine, so what was measured is
 //! what is drawn.
 
+use exact_num::css_f64 as num;
 use std::fmt::Write as _;
 
 /// `fontVariantCaps`'s values; the list's `caps` operand is the index.
@@ -115,6 +116,19 @@ impl Default for Font {
     }
 }
 
+/// `size` as Chrome writes it: six significant digits of a float, a tie
+/// rounding up.
+fn written_size(size: f64) -> f64 {
+    let mut scale = 1.0;
+    while size * scale < 1e5 && scale < 1e22 {
+        scale *= 10.0;
+    }
+    if scale == 1.0 {
+        return size;
+    }
+    (f64::from(size as f32) * scale).round() / scale
+}
+
 impl Font {
     /// Chrome's serialisation: `[italic] [weight] [small-caps] <size>px
     /// <families>`, `bold` for 700, nothing for the defaults and for
@@ -134,7 +148,7 @@ impl Font {
         if self.caps == 1 {
             s.push_str("small-caps ");
         }
-        let _ = write!(s, "{}px ", exact_num::js(self.size));
+        let _ = write!(s, "{}px ", exact_num::js(written_size(self.size)));
         let families: Vec<String> = self.families.iter().map(|f| quote_family(f)).collect();
         s.push_str(&families.join(", "));
         s
@@ -226,20 +240,11 @@ pub fn length_px(t: &str, allow_percent: bool) -> Option<f64> {
     None
 }
 
-fn num(t: &str) -> Option<f64> {
-    let ok = !t.is_empty()
-        && t.bytes()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+' | b'e' | b'E'))
-        && t.bytes().any(|b| b.is_ascii_digit());
-    let v = if ok {
-        exact_num::parse_f64(t).ok()?
-    } else {
-        return None;
-    };
-    v.is_finite().then_some(v)
-}
-
 fn font_size(t: &str) -> Option<f64> {
+    // A zero needs no unit.
+    if num(t) == Some(0.0) {
+        return Some(0.0);
+    }
     let keyword = match t.to_ascii_lowercase().as_str() {
         "xx-small" => Some(9.0),
         "x-small" => Some(10.0),
@@ -357,8 +362,8 @@ pub fn parse(input: &str) -> Option<Font> {
                 "bold" | "bolder" => Some(700),
                 "lighter" => Some(100),
                 _ => num(&t)
-                    .filter(|v| (1.0..=1000.0).contains(v) && !t.contains(['e', 'E']))
-                    .map(|v| v.round() as u16),
+                    .filter(|v| (1.0..=1000.0).contains(v))
+                    .map(|v| v as u16),
             };
             if let Some(w) = w {
                 weight = true;
@@ -638,6 +643,37 @@ mod tests {
             Some("italic 12px \"My Font\"")
         );
         assert_eq!(parse("condensed 12px a").unwrap().stretch, 75.0);
+    }
+
+    /// What Chrome 159 reads back. CSS Syntax 3 §4.3.13 gives a number's
+    /// grammar, and a length of zero needs no unit (CSS Values 4 §6).
+    #[test]
+    fn the_shorthand_reads_and_writes_numbers_as_chrome_does() {
+        for (font, want) in [
+            ("0 serif", Some("0px serif")),
+            ("-0 serif", Some("0px serif")),
+            ("5 serif", None),
+            ("1e2 12px a", Some("100 12px a")),
+            ("500.6 12px a", Some("500 12px a")),
+            ("1000.4 12px a", None),
+            ("1.px a", None),
+            ("100. 12px a", None),
+            ("12px/1. a", None),
+            ("oblique 10.deg 12px a", None),
+            // Six significant digits of a float, a tie rounding up.
+            ("10pt a", Some("13.3333px a")),
+            ("smaller a", Some("8.33333px a")),
+            ("12.5px a", Some("12.5px a")),
+            ("100.0625px a", Some("100.063px a")),
+            ("10.00005px a", Some("10px a")),
+            ("9999.995px a", Some("10000px a")),
+            ("0.00001234567px a", Some("0.0000123457px a")),
+        ] {
+            let got = parse(font).map(|f| f.serialize());
+            assert_eq!(got.as_deref(), want, "{font}");
+        }
+        // The font still draws at the size given.
+        assert!((parse("10pt a").unwrap().size - 40.0 / 3.0).abs() < 1e-12);
     }
 
     #[test]

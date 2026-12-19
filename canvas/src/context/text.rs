@@ -21,7 +21,7 @@ fn spacing(v: &str) -> Option<Spacing> {
     if n.is_empty() {
         return None;
     }
-    let value = exact_num::parse_f64(n).ok()?;
+    let value = exact_num::css_f64(n)?;
     let (px, em) = match unit {
         "em" => (0.0, value),
         "ex" | "ch" => (0.0, value / 2.0),
