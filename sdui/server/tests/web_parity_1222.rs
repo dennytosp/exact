@@ -353,7 +353,13 @@ fn seeded_rust_vs_published_js_wire_admission_eval_and_event_parity_holds() {
         Err(WireError::BudgetExceeded)
     );
 
-    // 8. Remote skeleton with registered island + named fallback slot + numeric slot (3.14159 -> "3.14")!
+    // 8. A numeric slot beside a registered island, before and after a delta.
+    let initial = ScalarValue::Number(-2.675);
+    let updated = ScalarValue::Number(3.14159);
+    let initial_text = initial.to_display();
+    let updated_text = updated.to_display();
+    assert_eq!(initial_text, "-2.68");
+    assert_eq!(updated_text, "3.14");
     let remote_island_skel = encode_frame(
         Profile::FirstParty,
         &Frame::Skeleton {
@@ -402,7 +408,7 @@ fn seeded_rust_vs_published_js_wire_admission_eval_and_event_parity_holds() {
                     style_rule: 0,
                     attrs: vec![NodeAttr::TextSink {
                         sink: 0,
-                        expr: FormulaExpr::Lit(ScalarValue::Number(0.0)),
+                        expr: FormulaExpr::Lit(initial),
                     }],
                     action: NodeAction::None,
                 },
@@ -417,12 +423,10 @@ fn seeded_rust_vs_published_js_wire_admission_eval_and_event_parity_holds() {
             seq: 1,
             patches: vec![
                 (2, ScalarValue::Str("UpdatedFallbackSlot".into())),
-                (3, ScalarValue::Number(3.14159)),
+                (3, updated),
             ],
         },
     );
-    let rust_pi_display = ScalarValue::Number(3.14159).to_display();
-    assert_eq!(rust_pi_display, "3.14");
 
     // 9. Text-only widget vs button-only widget for remount kind-swap DOM test!
     let text_only_frame = encode_frame(
@@ -489,7 +493,8 @@ fn seeded_rust_vs_published_js_wire_admission_eval_and_event_parity_holds() {
         "nineCol": nine_col_frame,
         "remoteIslandSkel": remote_island_skel,
         "remoteIslandDelta": remote_island_delta,
-        "rustPiDisplay": rust_pi_display,
+        "initialText": initial_text,
+        "updatedText": updated_text,
         "textOnly": text_only_frame,
         "btnOnly": btn_only_frame,
     });
@@ -502,7 +507,7 @@ fn seeded_rust_vs_published_js_wire_admission_eval_and_event_parity_holds() {
     let script = r##"
 import fs from "node:fs";
 import { decodeFrame, patchWidgetDom, patchRemoteDom, applyRemoteSlotDelta, MAGIC_X3RS, MAGIC_X3WD } from "./host-core.mjs";
-import { WidgetCellGraph, formatNumber } from "./cell-graph.mjs";
+import { WidgetCellGraph } from "./cell-graph.mjs";
 
 // Minimal DOM-compatible mock (setting textContent clears children just like real DOM!).
 function makeDoc() {
@@ -587,17 +592,20 @@ if (!emitted || emitted.name !== "submit" || emitted.pl !== fx.rustEventJson) {
 // 7. 9-column table refused symmetrically with Rust!
 expectErr("nineCol", () => decodeFrame(new Uint8Array(fx.nineCol), MAGIC_X3WD), "BudgetExceeded");
 
-// 8. Registered island with named fallback slot + numeric SlotDelta (3.14159 -> "3.14") parity!
+// 8. The core also renders numbers without a surface host.
 const rRoot = doc.createElement("div");
 rRoot.ownerDocument = doc;
 const rSk = decodeFrame(new Uint8Array(fx.remoteIslandSkel), MAGIC_X3RS);
 const rDl = decodeFrame(new Uint8Array(fx.remoteIslandDelta), MAGIC_X3RS);
-patchRemoteDom(rRoot, rSk, { RegIsl: (host) => { host.appendChild(doc.createElement("span")); } }, null, { formatNumber });
+patchRemoteDom(rRoot, rSk, { RegIsl: (host) => { host.appendChild(doc.createElement("span")); } });
+const slot = rRoot._x3state.nodes.get(3).el;
+if (slot.textContent !== fx.initialText) {
+  throw new Error(`Initial slot text: js='${slot.textContent}' rust='${fx.initialText}'`);
+}
 const applied = applyRemoteSlotDelta(rRoot, rDl);
 if (!applied) throw new Error("Expected remote delta to apply cleanly");
-const piText = rRoot._x3state.nodes.get(3).el.textContent;
-if (piText !== fx.rustPiDisplay) {
-  throw new Error(`Numeric slot format drift: js='${piText}' rust='${fx.rustPiDisplay}'`);
+if (slot.textContent !== fx.updatedText) {
+  throw new Error(`Updated slot text: js='${slot.textContent}' rust='${fx.updatedText}'`);
 }
 
 // 9. Remounting text widget as button widget on the same host replaces <p> with <button>!
@@ -645,8 +653,7 @@ fn seeded_cross_host_push_missed_delta_action_and_cold_reconnect_replay_parity()
     let sub0 = hub.subscribe("main", None, None, 0);
     let phase1_bytes: Vec<u8> = sub0.catchup_frames.concat();
 
-    // Phase 2: Disconnect at seq=0; another client mutates slot_a="A1" (seq=1),
-    // then our client clicks action updating slot_b=1.005 (seq=2) while sending last_seq=0!
+    // The client misses the first update and sends last_seq=0 with its action.
     hub.update_session("main", &[("slot_a", ScalarValue::Str("A1".into()))])
         .unwrap();
     let (_, d2) = hub
@@ -663,8 +670,7 @@ fn seeded_cross_host_push_missed_delta_action_and_cold_reconnect_replay_parity()
         )
         .unwrap();
 
-    // Phase 3: Server reverts slot_a back to default "A0" (seq=3); client does a cold reconnect
-    // (checkpoint omits reverted slot_a, sending only slot_b=1.005 at seq=3).
+    // The cold checkpoint omits slot_a once it returns to its default.
     hub.update_session("main", &[("slot_a", ScalarValue::Str("A0".into()))])
         .unwrap();
     let sub3 = hub.subscribe("main", None, None, 0);

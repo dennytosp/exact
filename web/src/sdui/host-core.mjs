@@ -195,7 +195,18 @@ function setTxt(el, sk, x) {
   else if (sk === 4) (i || el).setAttribute("aria-label", x);
   else if (sk === 5) el.title = x;
 }
-const fmtS = (s, f) => s.k ? String(s.v) : f(s.v);
+
+// Keep plain numbers available to remote surfaces without loading the widget evaluator.
+export function fixed(v, d = 0) {
+  const scale = 10 ** d, div = BigInt(scale);
+  const s = BigInt(Math.min(Math.floor(Math.abs(v) * scale + 0.5 + 1e-12), 1e30));
+  return (v < 0 && s ? "-" : "") + (s / div) + (d ? "." + String(s % div).padStart(d, "0") : "");
+}
+export function plain(v) {
+  if (!Number.isFinite(v)) return "\u2014";
+  return Math.abs(v) < 1e15 && Math.abs(v % 1) < 1e-12 ? fixed(v) : fixed(v, 2).replace(/\.?0+$/, "");
+}
+export const display = ({ k, v }) => k ? String(v) : plain(v);
 
 export function verifyServerAction(a, op) {
   if (a?.kind !== 2) E("InvalidTag");
@@ -247,22 +258,8 @@ export function patchWidgetDom(rt, sk, g, oe, lv) {
     if (n.action?.kind === 1 && !el._ac) {
       el._ac = 1;
       el.addEventListener("click", (ev) => {
-        const em = n.action.emit;
-        if (em && !ev.isTrusted) return;
-        const pv = g.vals.slice();
-        try {
-          if (n.action.assignments.length) g.applyAssignments(n.action.assignments);
-          if (em) {
-            const pl = "{" + em.fields.map(([k, e]) => `${JSON.stringify(k)}:${JSON.stringify(g.evalRaw(e))}`).join(",") + "}";
-            cap(new TextEncoder().encode(pl).length, MAX_EVENT_BYTES);
-            oe?.(em.name, pl);
-          }
-        } catch {
-          g.vals = pv;
-          g.recompute();
-          return;
-        }
-        patchWidgetDom(rt, sk, g, oe, lv);
+        if (n.action.emit && !ev.isTrusted) return;
+        if (g.runAction(n.action, oe)) patchWidgetDom(rt, sk, g, oe, lv);
       });
     }
   }
@@ -299,7 +296,7 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
       slot?.replaceChildren();
     } else {
       el = mkEl(doc, n, ps);
-      for (const a of n.attrs) if (a.at === 0 && a.expr?.t === 0) setTxt(el, a.sink, fmtS(a.expr.v, op?.formatNumber));
+      for (const a of n.attrs) if (a.at === 0 && a.expr?.t === 0) setTxt(el, a.sink, display(a.expr.v));
       if (n.action?.kind === 2 && oa) el.addEventListener("click", () => { verifyServerAction(n.action, op); oa(n.action.name, n.action.digest, el); });
     }
     els[i] = slot || el;
@@ -307,7 +304,7 @@ export function patchRemoteDom(rt, sk, is = {}, oa, op) {
     (els[n.parent] || fg).appendChild(el);
   }
   rt._x3islands = nx;
-  rt._x3state = { hasSkeleton: true, skeletonId: sid, version: sk.version, lastSeq: 0n, pushEpoch: pv?.pushEpoch ?? 0n, digest: op?.envelopeDigest ?? pv?.digest ?? null, nodes: nm, formatNumber: op?.formatNumber };
+  rt._x3state = { hasSkeleton: true, skeletonId: sid, version: sk.version, lastSeq: 0n, pushEpoch: pv?.pushEpoch ?? 0n, digest: op?.envelopeDigest ?? pv?.digest ?? null, nodes: nm };
   rt.replaceChildren(fg);
 }
 
@@ -319,7 +316,7 @@ export function applyRemoteSlotDelta(rt, dl) {
   const tg = dl.patches.map(([i, v]) => {
     const e = st.nodes.get(i);
     if (!e || ![4, 5, 6, 129].includes(e.kind)) E("InvalidTag");
-    return e.el ? [e.el._v || e.el, fmtS(v, st.formatNumber)] : 0;
+    return e.el ? [e.el._v || e.el, display(v)] : 0;
   });
   st.lastSeq = dl.seq;
   for (const r of tg) if (r && r[0].textContent !== r[1]) r[0].textContent = r[1];
