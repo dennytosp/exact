@@ -214,6 +214,24 @@ describe("@exact/device web adapter", () => {
     expect(await archOf("MacIntel", () => Promise.reject(new Error("refused")))).toBe("x86_64");
   });
 
+  test("destroy rejects all reads waiting for the same architecture hint", async () => {
+    let requests = 0;
+    const userAgentData = {
+      getHighEntropyValues() {
+        requests += 1;
+        return new Promise(() => {});
+      },
+    };
+    const { env } = makeEnv({ platform: "MacIntel", userAgentData });
+    const session = createDeviceSession(env);
+    const read = () => session.getInfo().catch((error) => error.code);
+    const reads = Promise.all([read(), read()]);
+    session.destroy();
+    await new Promise(setImmediate);
+    expect(await peek(reads)).toEqual(["SESSION_DESTROYED", "SESSION_DESTROYED"]);
+    expect(requests).toBe(1);
+  });
+
   test("network reads follow the settle rule", async () => {
     await checkSettle(createDeviceSession);
   });
