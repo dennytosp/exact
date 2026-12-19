@@ -16,8 +16,17 @@ function sessionDestroyedError() {
   return err;
 }
 
-function classifyArch(nav) {
-  const raw = String(nav?.userAgentData?.architecture ?? nav?.platform ?? "wasm").toLowerCase();
+/** The CPU the browser names when asked; "" where it has no hint to give. */
+async function architectureHint(nav) {
+  try {
+    return (await nav.userAgentData.getHighEntropyValues(["architecture"])).architecture ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function classifyArch(nav, hint) {
+  const raw = String(hint || (nav?.platform ?? "wasm")).toLowerCase();
   if (raw.includes("arm") || raw.includes("aarch64")) return "aarch64";
   if (raw.includes("64") || raw.includes("x86") || raw.includes("intel")) return "x86_64";
   return "web";
@@ -126,7 +135,7 @@ export function createDeviceSession(env = globalThis) {
       if (destroyed) throw sessionDestroyedError();
       const rawCpus = Number(nav?.hardwareConcurrency ?? 1);
       const logicalCpus = Number.isFinite(rawCpus) && rawCpus >= 1 ? Math.floor(rawCpus) : 1;
-      return { os: "web", arch: classifyArch(nav), logicalCpus };
+      return { os: "web", arch: classifyArch(nav, await architectureHint(nav)), logicalCpus };
     },
 
     /** Answers the settled network, or waits for the first signal up to the bound. */

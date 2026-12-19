@@ -196,6 +196,24 @@ describe("@exact/device web adapter", () => {
     await expect(session.getNetwork()).rejects.toMatchObject({ code: "SESSION_DESTROYED" });
   });
 
+  test("arch is the browser's architecture hint, and the platform where it gives none", async () => {
+    // Every Mac's `navigator.platform` is "MacIntel", and `NavigatorUAData` has no
+    // `architecture` member: only `getHighEntropyValues` answers it.
+    const archOf = async (platform, getHighEntropyValues) => {
+      const { env } = makeEnv({ platform, onLine: true, userAgentData: { getHighEntropyValues } });
+      const session = createDeviceSession(env);
+      const { arch } = await session.getInfo();
+      session.destroy();
+      return arch;
+    };
+    const hint = (architecture) => async (names) => (names.includes("architecture") ? { architecture } : {});
+    expect(await archOf("MacIntel", hint("arm"))).toBe("aarch64");
+    expect(await archOf("Win32", hint("x86"))).toBe("x86_64");
+    expect(await archOf("MacIntel", hint(""))).toBe("x86_64");
+    expect(await archOf("MacIntel", async () => ({}))).toBe("x86_64");
+    expect(await archOf("MacIntel", () => Promise.reject(new Error("refused")))).toBe("x86_64");
+  });
+
   test("network reads follow the settle rule", async () => {
     await checkSettle(createDeviceSession);
   });
