@@ -70,10 +70,26 @@ fn return_preserves_inline_constructs_across_block_breaks() {
         ("- **one| two**", "- **one**\n- | **two**"),
         ("- **a|bc|d**", "- **a**\n- **|d**"),
         ("1. **a|b**\n2. next", "1. **a**\n2. **|b**\n3. next"),
+        ("a **🌊|** b", "a **🌊**\n| b"),
+        ("a *|é* b", "a \n|*é* b"),
+        ("~~a|~~", "~~a~~\n|"),
+        ("[**🌊|**](u)", "[**🌊**\n|](u)"),
+        ("`a|`", "`a\n|`"),
+        ("a **X|🌊|** b", "a **X**\n| b"),
+        ("a **|🌊| X** b", "a \n| **X** b"),
+        ("[***|🌊|X***](u)", "[\n***|X***](u)"),
+        ("a **X|🌊**\n**Δ|** b", "a **X**\n| b"),
+        ("a **|🌊|** b", "a \n| b"),
+        ("***|é|***", "\n|"),
+        ("~~|x|~~", "\n|"),
+        ("**bo|l|d**", "**bo\n|d**"),
+        ("`*|x|*`", "`*\n|*`"),
         ("**bo|ld**", "**bo\n|ld**"),
     ] {
         assert_eq!(run(before, Command::Newline), after, "{before}");
     }
+    let bold = run("a |🌊\nΔ| b", Command::Bold);
+    assert_eq!(run(&bold, Command::Newline), "a \n| b");
 }
 
 #[test]
@@ -148,15 +164,34 @@ fn return_replaces_a_selection_through_an_inline_edge() {
             "\n[|cs](https://example.com)",
         ),
         ("|- **bo|ld**", "\n**|ld**"),
-        // A selection inside a delimiter breaks beside the whole delimiter.
         ("- *|*|bold**", "- \n- |**bold**"),
         ("- **bold|*|*", "- **bold**\n- |"),
         ("- **bol|d*|*", "- **bol**\n- |"),
         ("- *|*b|old**", "- \n- **|old**"),
         ("- 🎵 [*|*|bold**](u)", "- 🎵 \n- |[**bold**](u)"),
         ("- [word](ex|amp|le)", "- [word](example)\n- |"),
+        ("# [Bay](tide|) *|*today**", "# [Bay](tide)\n|**today**"),
     ] {
         assert_eq!(run(before, Command::Newline), after, "{before}");
+    }
+}
+
+#[test]
+fn return_keeps_a_partially_selected_delimiter_with_its_text() {
+    for (before, command, after) in [
+        ("[a|]|(url)", Command::Paragraph, "[a](url)\n\n|"),
+        ("|`|`x``", Command::Paragraph, "\n\n|``x``"),
+        ("- ``x`|`|", Command::Newline, "- ``x``\n- |"),
+        ("*|*|a**", Command::Paragraph, "\n\n|**a**"),
+        ("- [🌱|](|url)", Command::Newline, "- [🌱](url)\n- |"),
+        ("> **a|*|*", Command::Newline, "> **a**\n> |"),
+        ("**a|*|*", Command::Newline, "**a**\n|"),
+        ("*|*|a**", Command::Newline, "\n|**a**"),
+        ("*|*a|b**", Command::Newline, "\n**|b**"),
+        ("**a|b*|*", Command::Newline, "**a**\n|"),
+        ("- [**a|**|](u)", Command::Newline, "- [**a**](u)\n- |"),
+    ] {
+        assert_eq!(run(before, command), after, "{before}");
     }
 }
 
@@ -206,10 +241,10 @@ pub(super) fn run(marked: &str, command: Command) -> String {
         start + marked[first + 1..first + 1 + r].encode_utf16().count() as u32
     });
     let edit = edit(&source, Range::new(start, end), command);
-    // A native editor rejects reversed ranges even if apply can clamp them.
-    for (range, _) in &edit.replacements {
-        assert!(range.start <= range.end, "{marked}: {range:?}");
-    }
+    assert!(
+        edit.replacements.iter().all(|(r, _)| r.start <= r.end),
+        "{marked}"
+    );
     let after = edit.apply(&source);
     let units: Vec<u16> = after.encode_utf16().collect();
     let cut = |a: u32, b: u32| String::from_utf16(&units[a as usize..b as usize]).unwrap();

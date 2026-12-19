@@ -150,6 +150,7 @@ struct Prefix {
 
 fn prefix(source: &str, line: &B) -> Prefix {
     let text = &source[line.clone()];
+    let text = text.strip_suffix('\r').unwrap_or(text);
     let (quote, _, offset) = block::quote_prefix(text);
     let rest = &text[offset..];
     let base = line.start + offset;
@@ -600,17 +601,8 @@ fn code_half(source: &str, c: &Construct, content: &str) -> (String, String) {
     code_span(content, ticks, open.len() > ticks)
 }
 
-/// Close and reopen the constructs a block break would otherwise cut apart.
-fn split_inline(source: &str, sel: &B, text: String, constructs: &[Construct]) -> Draft {
-    let mut active: Vec<_> = constructs
-        .iter()
-        .filter(|c| matches!(c.kind, BOLD | ITALIC | STRIKE | CODE | LINK))
-        .filter(|c| {
-            (c.inner.start < sel.start && sel.start < c.inner.end)
-                || (c.inner.start < sel.end && sel.end < c.inner.end)
-        })
-        .collect();
-    active.sort_by_key(|c| c.outer.start);
+/// Close and reopen the constructs that the break would cut apart.
+fn split_inline(source: &str, sel: &B, text: String, active: &[&Construct]) -> Draft {
     let autolink = |c: &Construct| {
         (c.kind == LINK && &source[c.outer.start..c.inner.start] == "<")
             .then(|| format!("]({})", destination(c.href.as_deref().unwrap_or_default())))
@@ -729,11 +721,15 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
         }
     };
     let spaced = paragraph && !coded && !block && prose(sel.start) && prose(sel.end);
-    let split = !coded && (block || spaced);
-    if split {
-        // The parser emits inner constructs first, so an edge moved past a
-        // delimiter can move past its enclosing delimiters in the same pass.
+    let mut active = Vec::new();
+    if !coded {
+        let split = block || spaced;
+        // The parser visits nested delimiters from the inside out.
         for c in &analysis.constructs {
+            let emphasis = matches!(c.kind, BOLD | ITALIC | STRIKE);
+            if !split && !emphasis {
+                continue;
+            }
             for edge in [&mut sel.start, &mut sel.end] {
                 if c.outer.start < *edge && *edge <= c.inner.start {
                     *edge = c.outer.start;
@@ -741,11 +737,19 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
                     *edge = c.outer.end;
                 }
             }
+
+            // A soft break within the same emphasis needs no new delimiters.
+            let inside = |at| c.inner.start < at && at < c.inner.end;
+            let (left, right) = (inside(sel.start), inside(sel.end));
+            if (emphasis || matches!(c.kind, CODE | LINK)) && (left != right || (split && left)) {
+                active.push(c);
+            }
         }
+        active.sort_by_key(|c| c.outer.start);
     }
     let plain = |text: String| {
-        if split {
-            return split_inline(source, &sel, text, &analysis.constructs);
+        if !active.is_empty() {
+            return split_inline(source, &sel, text, &active);
         }
         let caret = sel.start + text.len();
         Draft {

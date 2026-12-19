@@ -179,11 +179,17 @@ impl LayoutRow {
             border: borders.map_or_else(Default::default, |read| read(style)),
             bounds: match self.interior.as_deref() {
                 Some([LayoutInterior::Scroll(bounds)]) => *bounds,
-                Some([LayoutInterior::FieldInsets(edges)]) => ScrollBounds {
-                    padding: *edges,
-                    ..Default::default()
-                },
-                None => ScrollBounds::default(),
+                interior => {
+                    let mut bounds = ScrollBounds::default();
+                    if let Some([LayoutInterior::FieldInsets(edges)]) = interior {
+                        bounds.padding = *edges;
+                    }
+                    #[cfg(all(exact_native, exact_android_canvas))]
+                    if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
+                        [bounds.top, _, bounds.overflow_bottom, _] = style.scroll_margins();
+                    }
+                    bounds
+                }
             },
             typography: style.typography(),
             interactive: style.interactive(),
@@ -312,7 +318,7 @@ impl LayoutSeam {
         let other = self.rows.get(peer)?;
         if kind != other.kind
             || site.ptr_key() != other.site.ptr_key()
-            || *state != other.state
+            || (*state != other.state && site.reads_state())
             || *inline != other.inline
         {
             return None;
@@ -1064,6 +1070,9 @@ impl Turn<'_> {
     ) -> Result<SlotId, CoreFault> {
         let id = self.create_text(text)?;
         self.stage(|s| {
+            if cfg!(exact_text_root) && parent.is_some() {
+                return Err(CoreFault::InvalidPlan);
+            }
             let Some(Write::Create(_, text_val)) = s.scratch.writes.last() else {
                 return Err(CoreFault::StaleSlot);
             };
