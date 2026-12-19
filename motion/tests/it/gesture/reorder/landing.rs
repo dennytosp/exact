@@ -38,6 +38,9 @@ fn a_row_released_in_place_finishes_its_scale() {
         landing.dy == 0. && landing.scale > 1. && landing.scale < 1.03,
         "{landing:?}"
     );
-    reorder.advance(1.5, &mut engine);
-    assert_eq!(reorder.phase(), ReorderPhase::Idle);
+    let scale = last_lifted_frame(reorder, &mut engine).scale;
+    assert!(
+        (scale - 1.).abs() < 0.002,
+        "the copy vanished at scale {scale}"
+    );
 }
