@@ -1100,22 +1100,41 @@ component App:
     );
 }
 
-/// A `sequence`'s gate, key and `play` options read a resource's outcome, each as the calls it
-/// stands for.
+/// Outcome tests in the gate, key, tracks and tempo compile to the same plan
+/// as explicit calls to `pending` and `failed`.
 #[test]
 fn a_sequence_reads_an_outcome() {
     let app = |ok: &str, pending: &str, failed: &str| {
         format!(
             r#"
+type Step = {{
+  beat: number,
+  src: string,
+  gain: number,
+  group: string,
+  note: number,
+  velocity: number,
+  channel: number,
+  duration: number,
+  haptic: string,
+}}
+type Track = {{
+  beats: number,
+  loops: number,
+  offset: number,
+  output: string,
+  steps: Step[],
+}}
 type Song = {{
   title: string,
+  tracks: Track[],
 }}
 source load() -> Song:
   url "https://songs.example/song"
 component App:
   resource song = load() as shape Song else empty()
   sequence groove when {ok} key=({pending}):
-    play([], bpm=({failed} ? 60 : 120))
+    play(({ok} ? song.tracks : []), bpm=({failed} ? 60 : 120))
   view:
     text song.title
 "#
