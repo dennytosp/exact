@@ -908,10 +908,7 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         "",
     );
     assert_eq!(warned(&spots), [(COUNT_PLURAL.to_string(), 14)]);
-    // An irregular plural, a `length`, a derive, a `fn`'s parameter, an
-    // action's message.
     for (view, function) in [
-        ("text `${total} people`", ""),
         ("text `${events.length} events`", ""),
         ("text `${known} of ${total} cards`", ""),
         (
@@ -920,12 +917,15 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         ),
     ] {
         let src = counted(view, function);
-        assert_eq!(warned(&src).len(), 1, "{src}");
-        assert_eq!(warned(&src)[0].0, COUNT_PLURAL, "{src}");
+        let warnings = warned(&src);
+        assert_eq!(warnings.len(), 1, "{src}");
+        assert_eq!(warnings[0].0, COUNT_PLURAL, "{src}");
     }
-    for (many, one) in [
+    let nouns = [
         ("people", "person"),
         ("movies", "movie"),
+        ("Movies", "Movie"),
+        ("MOVIES", "MOVIE"),
         ("cookies", "cookie"),
         ("calories", "calorie"),
         ("lives", "life"),
@@ -935,14 +935,22 @@ fn a_count_before_a_plural_noun_is_named_with_its_repair() {
         ("bonuses", "bonus"),
         ("entries", "entry"),
         ("boxes", "box"),
-    ] {
-        let src = counted(&format!("text `${{total}} {many}`"), "");
-        let (_, warnings) = contract::compile_warned(&src);
+    ];
+    let view: String = nouns
+        .iter()
+        .map(|(many, _)| format!("text `${{total}} {many}`\n"))
+        .collect();
+    let (result, warnings) = contract::compile_warned(&counted(&view, ""));
+    result.unwrap();
+    assert_eq!(warnings.len(), nouns.len(), "{warnings:?}");
+    for ((many, one), warning) in nouns.into_iter().zip(warnings) {
+        assert!(warning.is_warning(), "{warning}");
+        assert_eq!(warning.id, COUNT_PLURAL);
         assert!(
-            warnings[0]
+            warning
                 .message
                 .contains(&format!("`${{n}} ${{n == 1 ? \"{one}\" : \"{many}\"}}`")),
-            "{warnings:?}"
+            "{warning:?}"
         );
     }
     let toast = counted("text name", "").replace(

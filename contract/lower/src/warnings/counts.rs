@@ -15,7 +15,7 @@ use contract_syntax::{BinOp, Expr, Node, Span, Stmt, TemplatePart, UnOp};
 use contract_types::{infer, Checked, Ref, Scope, Shapes, Ty};
 use std::collections::BTreeSet;
 
-/// Plurals whose singular [`plural_after`]'s endings do not give.
+/// Plurals the suffix rules in [`plural_after`] would miss or misread.
 const IRREGULAR: &[(&str, &str)] = &[
     ("people", "person"),
     ("children", "child"),
@@ -78,8 +78,14 @@ fn plural_after(text: &str) -> Option<(String, String)> {
         .take_while(|c| c.is_ascii_alphabetic())
         .collect();
     let lower = word.to_ascii_lowercase();
-    if let Some((_, one)) = IRREGULAR.iter().find(|(many, _)| *many == lower) {
-        return Some((word, (*one).to_string()));
+    if let Some(&(_, one)) = IRREGULAR.iter().find(|(many, _)| *many == lower) {
+        let mut one = one.to_owned();
+        if word.bytes().all(|b| b.is_ascii_uppercase()) {
+            one.make_ascii_uppercase();
+        } else if word.as_bytes()[0].is_ascii_uppercase() {
+            one[..1].make_ascii_uppercase();
+        }
+        return Some((word, one));
     }
     let plural = lower.len() >= 3
         && lower.ends_with('s')
