@@ -98,6 +98,49 @@ fn seeded_lease_obligations_are_refused() {
     }
 }
 
+/// A reader's shell can print dates in another language or time zone than the holder's.
+#[test]
+fn a_live_holder_keeps_its_lease_from_a_reader_in_another_time_zone() {
+    const ROOT: &str = "EXACT_LEASE_READER_ROOT";
+    if let Some(root) = std::env::var_os(ROOT) {
+        let reader = Holder::current("reader", std::path::Path::new("app-b")).unwrap();
+        let refused = Registry::at(root.into())
+            .claim("simulator:shared", reader, None)
+            .err();
+        let refused = refused.expect("the reader reclaimed a live holder's lease");
+        assert!(refused.contains("held by session owner"), "{refused}");
+        return;
+    }
+    let root = PathBuf::from(format!("/tmp/exact-lease-zone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let holder = Holder::current("owner", std::path::Path::new("app-a")).unwrap();
+    let held = Registry::at(root.clone())
+        .claim("simulator:shared", holder, None)
+        .unwrap();
+    // At least one of the two differs from this process's own time zone.
+    let reads = ["UTC0", "JST-9"].map(|zone| {
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_live_holder_keeps_its_lease_from_a_reader_in_another_time_zone",
+            ])
+            .env(ROOT, &root)
+            .env("TZ", zone)
+            .output()
+            .unwrap()
+    });
+    drop(held);
+    std::fs::remove_dir_all(root).unwrap();
+    for read in reads {
+        assert!(
+            read.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&read.stdout),
+            String::from_utf8_lossy(&read.stderr)
+        );
+    }
+}
+
 #[test]
 fn expiry_is_listed_and_contention_names_the_remaining_wait() {
     let root = PathBuf::from(format!("/tmp/exact-lease-expiry-{}", std::process::id()));

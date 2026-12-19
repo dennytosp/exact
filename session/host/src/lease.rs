@@ -15,10 +15,15 @@ pub fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// `ps` prints a start time in its caller's language and time zone. Every reader that
+/// compares one sets these, so two shells read the same text for one process.
+pub const PROCESS_START_ENV: [(&str, &str); 2] = [("LC_ALL", "C"), ("TZ", "UTC0")];
+
 /// The process start identity distinguishes a reused process id from a live holder.
 pub fn process_identity(pid: u32) -> Result<Option<String>, String> {
     let out = Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .envs(PROCESS_START_ENV)
         .output()
         .map_err(|e| format!("cannot inspect lease holder: {e}; restore ps"))?;
     let text = String::from_utf8(out.stdout)
