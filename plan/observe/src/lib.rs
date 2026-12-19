@@ -349,7 +349,8 @@ impl<'a> Reader<'a> {
 
 fn hex4(chars: &mut std::str::CharIndices<'_>) -> Option<u32> {
     let h: String = chars.by_ref().take(4).map(|(_, c)| c).collect();
-    (h.len() == 4).then(|| u32::from_str_radix(&h, 16).ok())?
+    // from_str_radix also accepts a leading plus sign.
+    (h.len() == 4 && !h.starts_with('+')).then(|| u32::from_str_radix(&h, 16).ok())?
 }
 
 #[cfg(test)]
@@ -365,6 +366,12 @@ mod tests {
             decode_string(out.as_bytes()).as_deref(),
             Some("hello\n\"world\"")
         );
+    }
+
+    #[test]
+    fn decode_string_unicode_escape_refuses_a_sign() {
+        assert_eq!(decode_string(br#""\u0041""#).as_deref(), Some("A"));
+        assert_eq!(decode_string(br#""\u+041""#), None);
     }
 
     #[test]

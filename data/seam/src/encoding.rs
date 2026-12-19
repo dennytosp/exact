@@ -173,7 +173,8 @@ pub fn field_str(json: &str, key: &str) -> Option<String> {
 
 fn hex4(chars: &mut std::str::Chars<'_>) -> Option<u32> {
     let hex: String = chars.by_ref().take(4).collect();
-    if hex.len() != 4 {
+    // from_str_radix also accepts a leading plus sign.
+    if hex.len() != 4 || hex.starts_with('+') {
         return None;
     }
     u32::from_str_radix(&hex, 16).ok()

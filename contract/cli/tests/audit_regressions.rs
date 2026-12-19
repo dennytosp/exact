@@ -53,6 +53,18 @@ fn static_data_json_invalid_escape_before_utf8_returns_structured_error() {
     assert_eq!(err.id, "data-invalid-json", "{err}");
 }
 
+#[test]
+fn static_data_json_unicode_escape_refuses_a_sign() {
+    let dir = TempDir::new("json-signed-esc");
+    dir.write("bad.json", r#""\u+041""#);
+    let entry = dir.write(
+        "app.contract",
+        "data s: string from \"./bad.json\"\ncomponent App:\n  view:\n    text s\n",
+    );
+    let err = contract::compile_path(&entry).expect_err("a signed unicode escape must fail");
+    assert_eq!(err.id, "data-invalid-json", "{err}");
+}
+
 #[cfg(unix)]
 #[test]
 fn static_data_symlink_changing_format_category_returns_unsupported_format() {

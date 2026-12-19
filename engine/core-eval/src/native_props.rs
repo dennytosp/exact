@@ -232,6 +232,10 @@ impl<'a> Parser<'a> {
     fn hex4(&mut self) -> Option<u16> {
         let slice = self.bytes.get(self.pos..self.pos + 4)?;
         let s = core::str::from_utf8(slice).ok()?;
+        // from_str_radix also accepts a leading plus sign.
+        if s.starts_with('+') {
+            return None;
+        }
         let val = u16::from_str_radix(s, 16).ok()?;
         self.pos += 4;
         Some(val)
@@ -339,5 +343,19 @@ impl<'a> Parser<'a> {
                 return None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::string_property;
+
+    #[test]
+    fn string_property_unicode_escape_refuses_a_sign() {
+        assert_eq!(
+            string_property(r#"{"a":"\u0041"}"#, "a").as_deref(),
+            Some("A")
+        );
+        assert_eq!(string_property(r#"{"a":"\u+041"}"#, "a"), None);
     }
 }

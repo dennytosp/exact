@@ -998,13 +998,17 @@ impl<'a> JsonParser<'a> {
                 "incomplete `\\uXXXX` escape in JSON string",
             );
         };
-        let value = u16::from_str_radix(slice, 16).map_err(|_| {
-            TypeError::new(
-                "data-invalid-json",
-                format!("`{}`: invalid `\\uXXXX` hex escape `{slice}`", self.display),
-                self.span,
-            )
-        })?;
+        // from_str_radix also accepts a leading plus sign.
+        let digits = Some(slice).filter(|s| !s.starts_with('+'));
+        let value = digits
+            .and_then(|s| u16::from_str_radix(s, 16).ok())
+            .ok_or_else(|| {
+                TypeError::new(
+                    "data-invalid-json",
+                    format!("`{}`: invalid `\\uXXXX` hex escape `{slice}`", self.display),
+                    self.span,
+                )
+            })?;
         self.pos += 4;
         Ok(value)
     }
