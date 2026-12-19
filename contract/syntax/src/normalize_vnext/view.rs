@@ -544,12 +544,24 @@ fn expr_mentions_free(expr: &Expr, target: &str) -> bool {
     }
 }
 
-/// Find the iterated list expression of the first `Node::Each` inside `nodes`.
+/// Find the iterated list expression of the first `Node::Each` inside `nodes`, closed over the
+/// `let`s around it that it reads.
 fn find_each_list(nodes: &[Node]) -> Option<Expr> {
     for n in nodes {
         match n {
             Node::Each { list, .. } => return Some(list.clone()),
-            Node::Let { body, .. } | Node::WithStyle { body, .. } => {
+            Node::Let {
+                name,
+                value,
+                body,
+                span,
+            } => {
+                if let Some(mut l) = find_each_list(body) {
+                    wrap_let_in_expr(&mut l, name, value, *span);
+                    return Some(l);
+                }
+            }
+            Node::WithStyle { body, .. } => {
                 if let Some(l) = find_each_list(body) {
                     return Some(l);
                 }

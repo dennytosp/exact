@@ -1099,3 +1099,38 @@ component App:
         "type-match-nonexhaustive"
     );
 }
+
+/// `@empty` tests the list its `for` reads, also where a `let` beside the `for` names it.
+#[test]
+fn an_empty_section_reads_a_list_a_let_names() {
+    for section in ["@rows", "@grid(columns=2)"] {
+        let src = format!(
+            r#"
+type Item = {{
+  id: string,
+  done: bool,
+}}
+component App:
+  state items = [Item(id="a", done=true)]
+  action add:
+    items = [Item(id="b", done=false)]
+  view:
+    column:
+      button("Add", press=add, testId="add")
+      list(flex=1):
+        {section}:
+          let shown = items.filter(i => !i.done)
+          for item in shown key=item.id:
+            text(item.id, testId="row")
+        @empty:
+          text("All done", testId="empty")
+"#
+        );
+        let (_plan, mut r) = boot(&src, EmptySource);
+        assert_eq!(text_of(&r, "empty"), "All done", "{section}");
+        let add = view_id(&r, "add");
+        r.dispatch(add, Event::Press).unwrap();
+        assert_eq!(text_of(&r, "row"), "b", "{section}");
+        assert!(r.kernel().find_by_test_id("empty").is_empty(), "{section}");
+    }
+}
