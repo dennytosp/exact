@@ -9,7 +9,6 @@ function seek([id,item,block,inline,behavior,,offset],key){
     if(!state){
       const row=[...node.children].find(child=>match(child.dataset.k));
       if(!row)return;
-      // The second scroll would cancel a smooth one, so a reveal with an offset jumps.
       row.scrollIntoView({block:block??'start',inline:inline??'nearest',behavior:offset?'instant':behavior??'auto'});
       if(offset)node.scrollBy({top:offset,behavior:'instant'});
       return;
