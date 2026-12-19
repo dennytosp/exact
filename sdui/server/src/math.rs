@@ -104,7 +104,7 @@ enum Tok {
 }
 
 fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
-    let mut out: Vec<Tok> = Vec::new();
+    let mut out = Vec::new();
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0usize;
     let mut text_depth = 0usize;
@@ -167,7 +167,9 @@ fn tokenize(src: &str) -> Result<Vec<Tok>, String> {
                     if let Some(&c) = chars.get(i) {
                         // `\!` is a negative space, which the AST cannot express.
                         if c != '!' {
-                            out.push(tex_space(c).map_or(Tok::Op(c.to_string()), Tok::Space));
+                            out.push(
+                                tex_space(c).map_or_else(|| Tok::Op(c.to_string()), Tok::Space),
+                            );
                         }
                         i += 1;
                     }
@@ -216,11 +218,11 @@ impl<'a> Parser<'a> {
         Some(t)
     }
 
-    fn bump_node(&mut self, depth: usize) -> Result<(), String> {
+    fn check_budget(&mut self, depth: usize, nodes: usize) -> Result<(), String> {
         if depth > MAX_MATH_DEPTH {
             return Err("math nesting exceeds depth 12".into());
         }
-        self.nodes += 1;
+        self.nodes += nodes;
         if self.nodes > MAX_MATH_NODES {
             return Err("math node count exceeds 256".into());
         }
@@ -228,7 +230,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_row(&mut self, depth: usize, stop_cmd: Option<&str>) -> Result<MathBox, String> {
-        self.bump_node(depth)?;
+        self.check_budget(depth, 1)?;
         let mut items = Vec::new();
         while let Some(tok) = self.peek() {
             match tok {
@@ -295,15 +297,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_atom(&mut self, depth: usize) -> Result<MathBox, String> {
-        // Not counted here: `\text` joins its spaces, and `validate_math_ast` counts the rest.
-        if let Some(Tok::Space(c)) = self.peek() {
-            self.next();
-            return Ok(MathBox::Text(c.to_string()));
-        }
-        self.bump_node(depth)?;
         let tok = self
             .next()
             .ok_or_else(|| "unexpected end of TeX math".to_string())?;
+        // `\text` folds spaces into a single run. `validate_math_ast` counts any that remain.
+        self.check_budget(depth, usize::from(!matches!(tok, Tok::Space(_))))?;
         match tok {
             Tok::LBrace => {
                 let inner = self.parse_row(depth + 1, None)?;
@@ -315,6 +313,7 @@ impl<'a> Parser<'a> {
             Tok::Number(s) => Ok(MathBox::Number(s.clone())),
             Tok::Ident(s) => Ok(MathBox::Ident(s.clone())),
             Tok::Op(s) => Ok(MathBox::Op(s.clone())),
+            Tok::Space(c) => Ok(MathBox::Text(c.to_string())),
             Tok::LBracket => Ok(MathBox::Op("[".into())),
             Tok::RBracket => Ok(MathBox::Op("]".into())),
             Tok::Cmd(cmd) => self.parse_cmd(cmd, depth),

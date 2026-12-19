@@ -83,6 +83,12 @@ fn seeded_math_depth_and_command_bombs_fail_closed() {
     }
     assert!(parse_tex_to_math_ast(&deep).is_err());
 
+    // Six nested groups put the innermost atom at parser depth 13.
+    for atom in ["x", r"\,"] {
+        let nested = format!("{}{}{}", "{".repeat(6), atom, "}".repeat(6));
+        assert!(parse_tex_to_math_ast(&nested).is_err(), "{nested}");
+    }
+
     // Seeded > 4 KiB TeX input must be refused.
     let huge = "x+".repeat(2500);
     assert!(parse_tex_to_math_ast(&huge).is_err());
