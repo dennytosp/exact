@@ -260,7 +260,6 @@ export async function parseRoot(text) {
   };
 }
 
-// Reads the root that follows `root`, signed by both of them.
 async function verifyRootStep(root, nextText, now) {
   const next = await parseRoot(nextText);
   if (next.version !== root.version + 1) throw new Error('root version jump');
@@ -1154,14 +1153,18 @@ export function createDeliveryClient({
       if (!Array.isArray(chain) || chain.length > MAX_ROOT_STEPS) {
         throw new Error('root chain exceeds maximum steps');
       }
-      // A static origin repeats its chain to every client. Resume after the exact root this state
-      // accepted, once the steps from the embedded root to it verify (LLP 1172.014 E3).
-      const held = chain.indexOf(rootText) + 1;
-      let earlier = held ? await parseRoot(bootstrap.root_text) : null;
-      for (const text of chain.slice(chain.indexOf(bootstrap.root_text) + 1, held)) {
-        earlier = await verifyRootStep(earlier, text, now);
+      // A static origin can repeat the stored root. Verify any preceding steps through
+      // that exact root from the embedded root without changing the store (LLP 1172.014 E3).
+      const held = chain.indexOf(rootText);
+      const remaining = chain.slice(held + 1);
+      if (held > 0 && rootText !== bootstrap.root_text) {
+        const prefix = chain.slice(0, held + 1);
+        let earlier = await parseRoot(bootstrap.root_text);
+        for (let i = prefix.indexOf(bootstrap.root_text) + 1; i < prefix.length; i++) {
+          earlier = await verifyRootStep(earlier, prefix[i], now);
+        }
       }
-      for (const nextText of chain.slice(held)) {
+      for (const nextText of remaining) {
         const nextRoot = await verifyRootStep(root, nextText, now);
         // Persist every authenticated root step at once, extending only the root it verified.
         st = await locked(async () => {

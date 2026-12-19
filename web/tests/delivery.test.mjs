@@ -902,6 +902,13 @@ test('a static origin repeats its root chain, and a client resumes after the roo
   await expect(
     tab(storage, 'tab-3').applySignedBundle(makeRelease({ seq: 4, targetsKey: K2, rootChain: [root2, other3] })),
   ).rejects.toThrow(/root version jump/);
+  await expect(
+    tab(storage, 'tab-3').applySignedBundle(makeRelease({ seq: 4, rootChain: Array(17).fill(root3) })),
+  ).rejects.toThrow(/root chain exceeds maximum steps/);
+
+  // A publication can start at the stored root even when the embedded root is two versions older.
+  const resumed = makeRelease({ seq: 4, rootChain: [root3] });
+  expect((await tab(storage, 'tab-4').applySignedBundle(resumed)).sequence).toBe(4);
 
   // A build that embeds a later root meets the same published chain.
   const bootstrap = bootstrapFor({ root_version: 2, root_text: root2 });
