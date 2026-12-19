@@ -1,35 +1,39 @@
-//! A command that takes a string takes an enum's value too: an enum is a string when it runs.
+//! Flat enums supply strings to host commands.
 
 use contract_syntax::parse;
 use contract_types::check;
 
-const CALLS: [(&str, &str); 7] = [
+const CALLS: &[(&str, &str)] = &[
     ("setRangeText(v, v)", "type-set-range-text"),
+    (r#"setRangeText("field", v, 0, 1)"#, "type-set-range-text"),
     ("setRangeText(v, v, 0, 0, v)", "type-set-range-text"),
+    (
+        r#"setRangeText("field", "x", 0, 1, v)"#,
+        "type-set-range-text",
+    ),
     ("showPopover(v)", "type-popover-command"),
+    (r#"showPopover("panel", source=v)"#, "type-popover-command"),
     ("togglePopover(v, source=v)", "type-popover-command"),
     ("hidePopover(v)", "type-popover-command"),
     ("setMode(v, v)", "type-set-mode"),
-    ("setRootFontSize(v)", "type-root-font-size"),
+    (r#"setMode("density", v)"#, "type-set-mode"),
 ];
 
-/// The id `call` is refused with where `v` is a state of type `ty`.
-fn refusal(ty: &str, init: &str, call: &str) -> Option<String> {
+fn refusal(state: &str, call: &str) -> Option<&'static str> {
     let src = format!(
-        "component App:\n  state v: {ty} = {init}\n  action go:\n    {call}\n  view:\n    button(\"Go\", press=go)\n"
+        "component App:\n  state v: {state}\n  action go:\n    {call}\n  view:\n    button(\"Go\", press=go)\n"
     );
     let file = parse(&src).unwrap();
-    let refused = check(&file, |_| false).err();
-    refused.map(|e| e.id.to_string())
+    check(&file, |_| false).err().map(|e| e.id)
 }
 
 #[test]
 fn an_enum_is_a_string_argument() {
     let mut refused = Vec::new();
-    for (call, _) in CALLS {
-        for ty in ["string", "enum<\"medium\", \"125%\">"] {
-            if let Some(id) = refusal(ty, "\"medium\"", call) {
-                refused.push(format!("{call} with {ty}: {id}"));
+    for &(call, _) in CALLS {
+        for state in [r#"string = "end""#, r#"enum<"start", "end"> = "end""#] {
+            if let Some(id) = refusal(state, call) {
+                refused.push(format!("{call} with {state}: {id}"));
             }
         }
     }
@@ -38,17 +42,25 @@ fn an_enum_is_a_string_argument() {
 
 #[test]
 fn another_type_is_still_refused() {
-    for (call, id) in CALLS {
-        assert_eq!(refusal("bool", "true", call).as_deref(), Some(id), "{call}");
+    for &(call, id) in CALLS {
+        assert_eq!(refusal("bool = true", call), Some(id), "{call}");
     }
-    // Each member is a size or none is: `end` is no size.
-    assert_eq!(
-        refusal(
-            "enum<\"medium\", \"end\">",
-            "\"medium\"",
-            "setRootFontSize(v)"
-        )
-        .as_deref(),
-        Some("type-root-font-size")
-    );
+}
+
+#[test]
+fn every_enum_member_must_be_a_root_font_size() {
+    let call = "setRootFontSize(v)";
+    for state in [
+        r#"string = "medium""#,
+        r#"enum<"medium", "125%"> = "medium""#,
+    ] {
+        assert_eq!(refusal(state, call), None, "{state}");
+    }
+    for state in [
+        "bool = true",
+        r#"enum<"medium", "end"> = "medium""#,
+        r#"enum<"medium", "0%"> = "medium""#,
+    ] {
+        assert_eq!(refusal(state, call), Some("type-root-font-size"), "{state}");
+    }
 }

@@ -1124,11 +1124,9 @@ pub(super) fn check_command(
     Ok(())
 }
 
-/// `setRootFontSize(px)`, a number of CSS pixels, `setRootFontSize("125%")`,
-/// a percentage of the host's size that follows it (LLP 1121 D6), or
-/// `setRootFontSize("medium")`, CSS's keyword for the host's own size (LLP
-/// 1069.000 D3). A size the source spells as zero or less, or a string or an
-/// enum's member that is neither, is refused here; a computed one, when it runs.
+/// A positive pixel size is fixed. A percentage follows the host's size
+/// (LLP 1121 D6) and `medium` restores it (LLP 1069.000 D3).
+/// Check literals and every enum member here. The runtime checks computed sizes.
 fn root_font_size_args(
     args: &[Expr],
     scope: &Scope,
