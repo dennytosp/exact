@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// 1 to 4 columns of spaces or tabs follow a list marker. Before indented
-/// code, the marker takes one.
+/// The marker takes up to four columns. A wider gap leaves all but its
+/// first space or tab in the text.
 #[test]
 fn spaces_and_tabs_after_a_list_marker_are_not_text() {
     use ParagraphKind::{Body, Bullet, Ordered, Rule, Task};
@@ -14,6 +14,8 @@ fn spaces_and_tabs_after_a_list_marker_are_not_text() {
         ("-    item", Bullet, "• item"),
         ("  -\titem", Bullet, "◦ item"),
         ("> -\titem", Bullet, "▎ • item"),
+        ("> -\t   [x] done", Task(true), "▎ ☑ done"),
+        ("> - \titem", Bullet, "▎ • \titem"),
         ("1.\titem", Ordered, "1. item"),
         ("1.  item", Ordered, "1. item"),
         ("-  [ ] task", Task(false), "☐ task"),

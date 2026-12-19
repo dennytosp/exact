@@ -26,6 +26,7 @@ fn hidden(source: &str, reveal: Option<Range>) -> Vec<String> {
 mod autolinks;
 mod code_spans;
 mod commands;
+mod lists;
 mod tables;
 mod titles;
 use commands::run;
@@ -1491,5 +1492,3 @@ fn footnote_u64_max_and_crlf_fenced_code_block_boundaries() {
     assert_eq!(plain(crlf), "hi\r\n");
     assert_eq!(plain(crlf_trail), "hi\r\n");
 }
-
-mod lists;

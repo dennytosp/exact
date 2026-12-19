@@ -164,7 +164,9 @@ fn prefix(source: &str, line: &B) -> Prefix {
     if let Some((level, len)) = block::heading(rest) {
         p.kind = Some(BlockKind::Heading(level));
         p.content = base + len;
-    } else if let Some(m) = block::list_marker(rest) {
+    } else if block::rule(rest) {
+        return p;
+    } else if let Some(m) = block::list_marker(rest, offset) {
         p.marker = base + m.symbol.start;
         p.content = base + m.content;
         p.number = m.number.unwrap_or(0);
