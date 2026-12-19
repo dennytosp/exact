@@ -231,8 +231,19 @@ impl Lowerer<'_> {
         }
         let mut folded = value.clone();
         fold_constant_families(&mut folded);
+        if !Self::literal_arms(&folded) {
+            self.check_runtime_family(&folded)?;
+            return Ok(folded);
+        }
+        self.replace_arms(&mut folded)?;
+        Ok(folded)
+    }
+
+    /// Refuse a literal in a runtime family `e` that names a declared font: the host looks
+    /// the string up among installed families.
+    fn check_runtime_family(&self, e: &Expr) -> Result<(), LowerError> {
         let mut bundled = None;
-        family_arms(&folded, &mut |name, span| {
+        family_arms(e, &mut |name, span| {
             if self
                 .declared_fonts
                 .keys()
@@ -241,18 +252,28 @@ impl Lowerer<'_> {
                 bundled = Some(span);
             }
         })?;
-        if !Self::literal_arms(&folded) {
-            if let Some(span) = bundled {
-                return err(
-                    "lower-font-runtime-bundled",
-                    "a runtime `font-family` string may name installed or generic families only; use a literal choice for a bundled font",
-                    span,
-                );
-            }
-            return Ok(folded);
+        match bundled {
+            Some(span) => err(
+                "lower-font-runtime-bundled",
+                "a runtime `font-family` string may name installed or generic families only; use a literal choice for a bundled font",
+                span,
+            ),
+            None => Ok(()),
         }
-        self.replace_arms(&mut folded)?;
-        Ok(folded)
+    }
+
+    /// Check each member a family of an enum type can hold when it runs.
+    pub(super) fn check_enum_family(&self, ty: &Ty, span: Span) -> Result<(), LowerError> {
+        let ty = match ty {
+            Ty::Option(inner) => &**inner,
+            ty => ty,
+        };
+        if let Ty::Enum(members) = ty {
+            for member in members {
+                self.check_runtime_family(&Expr::Str(member.clone(), span))?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn literal_arms(e: &Expr) -> bool {

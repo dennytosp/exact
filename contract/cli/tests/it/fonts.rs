@@ -32,6 +32,55 @@ fn a_state_string_can_name_an_installed_family_at_runtime() {
     }
 }
 
+/// An enum is a string when it runs, so its state binds the family as a string's does.
+#[test]
+fn an_enum_names_a_family_as_a_string_does() {
+    let bound = |ty: &str, init: &str| {
+        let plan = contract::compile(&format!(
+            "component App\n  state family: {ty} = {init}\n  action pick(name: {ty})\n    family = name\n  view\n    text \"x\" font-family=family\n"
+        ))
+        .unwrap_or_else(|e| panic!("{ty}: {e}"));
+        let family = plan
+            .bindings
+            .iter()
+            .find(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_kernel_style::StyleId::FontFamily as u16
+            })
+            .unwrap();
+        plan.code(family.expr).to_vec()
+    };
+    let members = "enum<\"Arial\", \"Menlo\">";
+    assert_eq!(bound(members, "\"Arial\""), bound("string", "\"Arial\""));
+    assert_eq!(
+        bound(&format!("option<{members}>"), "none"),
+        bound("option<string>", "none")
+    );
+}
+
+#[test]
+fn an_enum_family_that_names_a_bundled_font_is_refused() {
+    let app = crate::diagnostics::App::new("enum-bundled-font");
+    std::fs::create_dir_all(app.0.join("assets")).unwrap();
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../layout/corpus/data/flow-square.ttf"),
+        app.0.join("assets/fixture.ttf"),
+    )
+    .unwrap();
+    for (ty, init) in [
+        ("enum<\"Arial\", \"Fixture Sans\">", "\"Arial\""),
+        ("option<enum<\"Arial\", \"fixture sans, serif\">>", "none"),
+    ] {
+        let path = app.write(
+            "app.contract",
+            &format!("font \"Fixture Sans\" = \"assets/fixture.ttf\"\ncomponent App\n  state family: {ty} = {init}\n  view\n    text \"x\" font-family=family\n"),
+        );
+        let error = contract::compile_path(&path).unwrap_err();
+        assert_eq!(error.id, "lower-font-runtime-bundled", "{ty}: {error}");
+    }
+}
+
 #[test]
 fn unsupported_css_generics_are_diagnosed_and_quoted_names_stay_local() {
     for name in ["cursive", "fantasy", "math", "emoji", "fangsong"] {
