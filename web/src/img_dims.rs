@@ -87,6 +87,7 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let mut i = 2;
+    let mut turned = false;
     while i < bytes.len() {
         if bytes[i] != 0xff {
             return None;
@@ -118,11 +119,47 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
             }
             let h = u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]) as u32;
             let w = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
-            return valid(w, h);
+            return if turned { valid(h, w) } else { valid(w, h) };
+        }
+        if marker == 0xe1 {
+            turned |= matches!(exif_orientation(&bytes[i + 2..i + len]), Some(5..=8));
         }
         i += len;
     }
     None
+}
+
+/// The Orientation of an APP1 payload's first directory. Browsers lay an image out turned
+/// by it (`image-orientation: from-image`, CSS Images 3), and values 5 to 8 exchange its
+/// width and height (Exif 2.32 §4.6.4).
+fn exif_orientation(payload: &[u8]) -> Option<u16> {
+    let tiff = payload.strip_prefix(b"Exif\0\0")?;
+    let little = match tiff.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let u16_at = |bytes: &[u8], at: usize| {
+        let word = [bytes[at], bytes[at + 1]];
+        if little {
+            u16::from_le_bytes(word)
+        } else {
+            u16::from_be_bytes(word)
+        }
+    };
+    let offset: [u8; 4] = tiff.get(4..8)?.try_into().ok()?;
+    let offset = if little {
+        u32::from_le_bytes(offset)
+    } else {
+        u32::from_be_bytes(offset)
+    };
+    let directory = tiff.get(offset as usize..)?;
+    let count = u16_at(directory.get(..2)?, 0) as usize;
+    let entry = directory
+        .get(2..2 + count * 12)?
+        .chunks_exact(12)
+        .find(|entry| u16_at(entry, 0) == 0x0112)?;
+    Some(u16_at(entry, 8))
 }
 
 /// Strictly decode `<svg ...>` only when both explicit positive numeric unitless or `px`
@@ -362,6 +399,46 @@ mod tests {
         out
     }
 
+    /// An Exif payload whose directory holds ImageWidth, then Orientation.
+    fn exif(little: bool, orientation: u16) -> Vec<u8> {
+        let short = |v: u16| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let long = |v: u32| {
+            if little {
+                v.to_le_bytes()
+            } else {
+                v.to_be_bytes()
+            }
+        };
+        let mut out = b"Exif\0\0".to_vec();
+        out.extend_from_slice(if little { b"II" } else { b"MM" });
+        out.extend_from_slice(&short(42));
+        out.extend_from_slice(&long(8));
+        out.extend_from_slice(&short(2));
+        for (tag, kind, value) in [(0x0100, 4, long(640)), (0x0112, 3, [0; 4])] {
+            out.extend_from_slice(&short(tag));
+            out.extend_from_slice(&short(kind));
+            out.extend_from_slice(&long(1));
+            out.extend_from_slice(&value);
+        }
+        let value = out.len() - 4;
+        out[value..value + 2].copy_from_slice(&short(orientation));
+        out.extend_from_slice(&long(0));
+        out
+    }
+
+    fn exif_jpeg(exif: &[u8]) -> Vec<u8> {
+        let mut out = minimal_jpeg(0xc0, 640, 480);
+        let len = (exif.len() as u16 + 2).to_be_bytes();
+        out.splice(4..12, len.into_iter().chain(exif.iter().copied()));
+        out
+    }
+
     fn minimal_gif(magic: &[u8; 6], w: u16, h: u16) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(magic);
@@ -439,6 +516,28 @@ mod tests {
         assert_eq!(decode(&minimal_gif(b"GIF89a", 0, 10)), None);
         assert_eq!(decode(b"\x89PNG\r\n\x1a\nshort"), None);
         assert_eq!(decode(b"\xff\xd8\xff\xc0\x00\x04"), None);
+    }
+
+    #[test]
+    fn exif_orientation_turns_the_size_of_a_jpeg() {
+        for little in [false, true] {
+            for (orientation, size) in [(1, (640, 480)), (6, (480, 640)), (8, (480, 640))] {
+                assert_eq!(
+                    decode(&exif_jpeg(&exif(little, orientation))),
+                    Some(size),
+                    "orientation {orientation}, little-endian {little}"
+                );
+            }
+            let turned = exif(little, 6);
+            // The last four bytes are the offset of the next directory, which has no size to read.
+            for end in 0..turned.len() - 4 {
+                let cut = exif_jpeg(&turned[..end]);
+                assert_eq!(decode(&cut), Some((640, 480)), "{end} bytes of Exif");
+            }
+            let mut outside = turned;
+            outside[10..14].fill(0xff);
+            assert_eq!(decode(&exif_jpeg(&outside)), Some((640, 480)));
+        }
     }
 
     #[test]
