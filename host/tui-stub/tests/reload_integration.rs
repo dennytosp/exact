@@ -173,6 +173,21 @@ export function getData() {
         s2.contains("banner=V2 count=42 extra=migrated disp=1 comm=11"),
         "v2 screen:\n{s2}"
     );
+
+    // Rolling back a Plan-only reload runs v2 again under the generation its first run has.
+    // Only the first run is disposed, and the second one commits.
+    host.calls_mut().commit_reload(2, plan_v1.clone());
+    host.calls()
+        .stage_ts_reload(1, plan_v1.clone(), compile_ts(ts_v2, "v2.ts"));
+    wait_for_stage_result(host.calls(), 1, Duration::from_secs(3)).expect("stage rollback ok");
+    host.calls_mut().commit_reload(1, plan_v1);
+    wait_for_async_settle(&mut host, Duration::from_secs(3)).unwrap();
+    vt.render(&mut host);
+    let s3 = vt.text_since(0);
+    assert!(
+        s3.contains("banner=V2 count=42 extra=migrated disp=101 comm=21"),
+        "rolled back screen:\n{s3}"
+    );
 }
 
 #[test]
