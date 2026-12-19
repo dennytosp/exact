@@ -195,6 +195,15 @@ pub(super) fn extract_authority_from_origin(origin: &str) -> Option<String> {
     }
 }
 
+/// `hostname` as a URL, `Host` and `Origin` write it: an IPv6 address is in brackets.
+pub(super) fn url_host(hostname: &str) -> String {
+    if hostname.contains(':') && !hostname.starts_with('[') {
+        format!("[{hostname}]")
+    } else {
+        hostname.to_string()
+    }
+}
+
 pub(super) fn build_security_policy(
     hostname: &str,
     bound_addr: SocketAddr,
@@ -207,21 +216,23 @@ pub(super) fn build_security_policy(
     let mut allowed_origins = HashSet::new();
 
     let local_hosts = [
-        format!("127.0.0.1:{port}"),
-        format!("localhost:{port}"),
-        format!("[::1]:{port}"),
-        format!("{hostname}:{port}"),
-        format!("{}:{port}", bound_addr.ip()),
+        "127.0.0.1".to_string(),
+        "localhost".to_string(),
+        "[::1]".to_string(),
+        url_host(hostname),
+        url_host(&bound_addr.ip().to_string()),
     ];
     for h in local_hosts {
         let hl = h.to_ascii_lowercase();
-        allowed_origins.insert(format!("http://{hl}"));
-        allowed_hosts.insert(hl);
-    }
-    if port == 80 || port == 443 {
-        allowed_hosts.insert("127.0.0.1".into());
-        allowed_hosts.insert("localhost".into());
-        allowed_hosts.insert(hostname.to_ascii_lowercase());
+        allowed_origins.insert(format!("http://{hl}:{port}"));
+        allowed_hosts.insert(format!("{hl}:{port}"));
+        // Browsers leave the default port of `http` out of `Origin` and `Host`.
+        if port == 80 {
+            allowed_origins.insert(format!("http://{hl}"));
+        }
+        if port == 80 || port == 443 {
+            allowed_hosts.insert(hl);
+        }
     }
 
     for o in extra_origins {
@@ -244,5 +255,48 @@ pub(super) fn build_security_policy(
         allow_any_origin,
         allowed_hosts,
         allowed_origins,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy(hostname: &str, bound: &str) -> SecurityPolicy {
+        build_security_policy(hostname, bound.parse().unwrap(), false, &[], &[])
+    }
+
+    #[test]
+    fn a_server_accepts_only_its_own_address_as_clients_write_it() {
+        let ipv6 = policy("fd00::1", "[fd00::1]:8080");
+        assert!(ipv6.host_allowed(Some("[fd00::1]:8080")));
+        assert!(ipv6.ws_origin_allowed(Some("http://[fd00::1]:8080")));
+        for host in ["[fd00::1]", "[fd00::2]:8080", "localhost", "localhost:80"] {
+            assert!(!ipv6.host_allowed(Some(host)), "{host}");
+            assert!(
+                !ipv6.ws_origin_allowed(Some(&format!("http://{host}"))),
+                "{host}"
+            );
+        }
+
+        let default_port = policy("localhost", "127.0.0.1:80");
+        for host in ["localhost", "127.0.0.1", "[::1]"] {
+            assert!(default_port.host_allowed(Some(host)), "{host}");
+            assert!(
+                default_port.ws_origin_allowed(Some(&format!("http://{host}"))),
+                "{host}"
+            );
+            assert!(
+                !default_port.ws_origin_allowed(Some(&format!("https://{host}"))),
+                "{host}"
+            );
+        }
+        for host in ["evil.example", "localhost:8080"] {
+            assert!(!default_port.host_allowed(Some(host)), "{host}");
+            assert!(
+                !default_port.ws_origin_allowed(Some(&format!("http://{host}"))),
+                "{host}"
+            );
+        }
     }
 }
