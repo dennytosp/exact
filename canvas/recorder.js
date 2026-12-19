@@ -256,7 +256,7 @@ const STRETCH = [["ultra-condensed", 50], ["extra-condensed", 62.5], ["condensed
   ["semi-expanded", 112.5], ["expanded", 125], ["extra-expanded", 150], ["ultra-expanded", 200]];
 const ALIGN = ["start", "end", "left", "right", "center"], BASELINE = ["top", "hanging", "middle", "alphabetic", "ideographic", "bottom"];
 const DIRECTION = ["ltr", "rtl", "inherit"];
-const GENERIC = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong"];
+const GENERIC_KEYWORDS = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math"];
 const BASE_SIZE = 10;
 const defaultFont = () => ({ style: 0, weight: 400, stretch: 100, caps: 0, size: 10, families: ["sans-serif"] });
 function fnum(t) { return /^[0-9.eE+-]+$/.test(t) && /[0-9]/.test(t) && Number.isFinite(Number(t)) ? Number(t) : null; }
@@ -268,56 +268,84 @@ function lengthPx(t, pct) {
   }
   return null;
 }
+const RESERVED = ["inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "default"];
+const cssEscape = () => /\\(?:([0-9a-f]{1,6})[ \t\n]?|([^]?))/gi;
 function fontTokens(s) {
-  const out = []; let cur = "";
+  s = s.replace(/\r\n?|\f/g, "\n").replace(/\0/g, "\ufffd");
+  const out = [], escape = cssEscape();
+  let cur = "", quote = "";
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
-    if (c === '"' || c === "'") {
-      // A string is a token of its own, closed by its quote or the end of the input.
-      if (cur) return null;
-      let j = i + 1;
-      while (j < s.length && s[j] !== c) j += s[j] === "\\" ? 2 : 1;
-      if (j + 1 < s.length && !/[\s,/]/.test(s[j + 1])) return null;
-      out.push(s.slice(i, j) + c); i = j;
-    }
-    else if (/\s/.test(c)) { if (cur) { out.push(cur); cur = ""; } }
-    else if (c === "/" || c === ",") { if (cur) { out.push(cur); cur = ""; } out.push(c); }
-    else if (c === "\\") { const [raw] = /^\\(?:[0-9a-f]{1,6}\s?|[^]?)/i.exec(s.slice(i)); cur += raw; i += raw.length - 1; }
-    else cur += c;
+    if (c === "\\") {
+      if (!quote && s[i + 1] === "\n") return null;
+      escape.lastIndex = i;
+      cur += escape.exec(s)[0];
+      i = escape.lastIndex - 1;
+    } else if (quote) {
+      if (c === "\n") return null;
+      cur += c;
+      if (c === quote) { out.push(cur); cur = quote = ""; }
+    } else if (c === '"' || c === "'") {
+      if (cur) out.push(cur);
+      cur = quote = c;
+    } else if (/[ \t\n,/]/.test(c)) {
+      if (cur) { out.push(cur); cur = ""; }
+      if (c === "/" && s[i + 1] === "*") {
+        const end = s.indexOf("*/", i + 2);
+        if (end < 0) break;
+        i = end + 1;
+      } else if (c === "/" || c === ",") out.push(c);
+    } else cur += c;
   }
-  if (cur) out.push(cur);
+  if (cur) out.push(cur + quote); // EOF closes a CSS string.
   return out;
 }
-const GENERIC_KEYWORDS = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math"];
-const RESERVED = ["inherit", "initial", "unset", "revert", "revert-layer", "default"];
-const unescapeCss = (t) => t.replace(/\\(?:([0-9a-f]{1,6})\s?|([^]?))/gi, (_, hex, char) => {
-  if (hex === undefined) return char === "\n" ? "" : char;
+const unescapeCss = (t, quoted = false) => t.replace(cssEscape(), (_, hex, char) => {
+  if (hex === undefined) {
+    if (char === "\n") return "";
+    return char === "" && !quoted ? "\ufffd" : char;
+  }
   const code = parseInt(hex, 16);
   return code === 0 || code > 0x10ffff || (code >= 0xd800 && code < 0xe000) ? "\ufffd" : String.fromCodePoint(code);
 });
-// One word of an unquoted name, or null when it is no identifier (canvas/src/font.rs `ident`).
-const ident = (word) => (/^(?!-?\d|-?$)(?:[\w\u0080-\u{10ffff}-]|\\[0-9a-f]{1,6}\s?|\\[^\n])+$/iu.test(word) ? unescapeCss(word) : null);
-function fontFamilies(toks) {
-  const out = []; let cur = [], quoted = null;
+const plainIdent = (word) => /^(?!-?\d|-?$)[\w\u0080-\u{10ffff}-]+$/u.test(word);
+function fontFamilies(toks, font) {
+  let words = [], quoted = null;
   const finish = () => {
-    if (quoted !== null) { if (cur.length) return false; out.push(quoted); quoted = null; return true; }
-    if (!cur.length) return false;
-    const words = cur.map(ident);
-    if (words.includes(null) || (words.length === 1 ? RESERVED : GENERIC_KEYWORDS).includes(words[0].toLowerCase())) return false;
-    const name = words.join(" "), lower = name.toLowerCase();
-    out.push(GENERIC.includes(lower) ? lower : name); cur = []; return true;
+    if (quoted !== null) {
+      if (GENERIC_KEYWORDS.includes(quoted.toLowerCase())) {
+        font.quotedGenerics ??= [];
+        font.quotedGenerics[font.families.length] = true;
+      }
+      font.families.push(quoted);
+      quoted = null;
+      return true;
+    }
+    if (!words.length) return false;
+    const lower = words[0].toLowerCase(), keyword = GENERIC_KEYWORDS.includes(lower) || lower === "-webkit-body";
+    if (words.length === 1 ? RESERVED.includes(lower) : keyword) return false;
+    font.families.push(keyword ? lower : words.join(" "));
+    words = [];
+    return true;
   };
   for (const t of toks) {
-    if (t === ",") { if (!finish()) return null; continue; }
-    if (t[0] === '"' || t[0] === "'") { if (cur.length || quoted !== null || t.length < 2) return null; quoted = unescapeCss(t.slice(1, -1)); continue; }
-    if (quoted !== null || t === "/") return null;
-    cur.push(t);
+    if (t === ",") { if (!finish()) return false; continue; }
+    if (quoted !== null) return false;
+    if (t[0] === '"' || t[0] === "'") {
+      if (words.length) return false;
+      quoted = unescapeCss(t.slice(1, -1), true);
+    } else {
+      // An escape may stand anywhere, even for a digit at the start.
+      const escaped = t.includes("\\");
+      if (!plainIdent(escaped ? t.replace(cssEscape(), "_") : t)) return false;
+      words.push(escaped ? unescapeCss(t) : t);
+    }
   }
-  return finish() ? out : null;
+  return finish();
 }
 /** The CSS `font` shorthand as a canvas assignment parses it, or null. */
 export function parseFont(input) {
-  const toks = fontTokens(String(input).trim());
+  const toks = fontTokens(String(input));
   if (!toks) return null;
   const f = defaultFont(); f.families = [];
   let style = false, variant = false, weight = false, stretch = false, i = 0;
@@ -349,14 +377,13 @@ export function parseFont(input) {
     if (l !== "normal" && fnum(l) === null && lengthPx(l, true) === null) return null;
     i += 2;
   }
-  const fam = fontFamilies(toks.slice(i));
-  if (!fam) return null;
-  f.families = fam;
-  return f;
+  return fontFamilies(toks.slice(i), f) ? f : null;
 }
-const quoteFamily = (f) => {
-  const lower = f.toLowerCase(), keyword = RESERVED.includes(lower) || (GENERIC_KEYWORDS.includes(lower) && f !== lower);
-  return !keyword && !f.startsWith("--") && ident(f) === f ? f : `"${f.replace(/["\\]/g, "\\$&")}"`;
+const quoteFamily = (name, quotedGeneric) => {
+  if (!quotedGeneric && !RESERVED.includes(name.toLowerCase()) && !name.startsWith("--") && plainIdent(name)) return name;
+  const escaped = name.replace(/["\\\x00-\x1f\x7f]/g, (c) =>
+    c === '"' || c === "\\" ? "\\" + c : "\\" + c.charCodeAt(0).toString(16) + " ");
+  return '"' + escaped + '"';
 };
 /** Chrome's serialisation of a canvas font. */
 export function serializeFont(f) {
@@ -364,7 +391,8 @@ export function serializeFont(f) {
   if (f.style === 1) s += "italic ";
   if (f.weight === 700) s += "bold "; else if (f.weight !== 400) s += `${f.weight} `;
   if (f.caps === 1) s += "small-caps ";
-  return `${s}${jsNumber(f.size)}px ${f.families.map(quoteFamily).join(", ")}`;
+  const families = f.families.map((name, i) => quoteFamily(name, f.quotedGenerics?.[i]));
+  return `${s}${jsNumber(f.size)}px ${families.join(", ")}`;
 }
 const prepareText = (t) => String(t).replace(/[\t\n\f\r]/g, " ");
 /** A run's metrics at left/alphabetic when no host engine is given (canvas/src/font.rs `Estimate`). */
