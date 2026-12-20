@@ -219,6 +219,7 @@ function makeStyledEditor(maxLength, value) {
   field.value = value;
   return {
     field,
+    document,
     // The browser edits the visible text before it reports the input.
     edit(text) {
       field.textContent = text;
@@ -233,12 +234,15 @@ function makeStyledEditor(maxLength, value) {
 }
 
 test('a styled Markdown field over its maxlength can be shortened and cannot grow', () => {
-  const { field, edit, command } = makeStyledEditor(5, 'hello world');
+  const { field, document, edit, command } = makeStyledEditor(5, 'hello world');
   expect(edit('hello worldx')).toBe('hello world');
   expect(field.textContent).toBe('hello world');
   expect(edit('hello worl')).toBe('hello worl');
+  expect(edit('hello wor!')).toBe('hello worl');
   expect(command('hello wor!!')).toBe('hello worl');
+  expect(document.activeElement).toBeNull();
   expect(command('hello wo')).toBe('hello wo');
+  expect(document.activeElement).toBe(field);
   expect(edit('hello')).toBe('hello');
   expect(edit('hello!')).toBe('hello');
 });
