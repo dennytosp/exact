@@ -67,8 +67,8 @@ fn justification_expands_no_break_spaces() {
         text_align: TextAlign::Justify,
         ..Default::default()
     };
-    // Each character advances 1 px. The browser shares the spare room
-    // between both kinds of space and skips the line's last character.
+    // Each character advances 1 px. The browser skips the last character
+    // when sharing extra space between word separators.
     for (text, width, expected) in [
         (
             "aa\u{a0}bb cc dddddddd",
@@ -77,6 +77,12 @@ fn justification_expands_no_break_spaces() {
         ),
         ("aa\u{a0}bb dddddddd", 8., &[0., 1., 2., 6., 7.][..]),
         ("aa bb\u{a0} dddddddd", 8., &[0., 1., 2., 5., 6., 7.][..]),
+        // The figure space keeps its fixed width.
+        (
+            "aa\u{2007}bb\u{a0}cc dddddddd",
+            10.,
+            &[0., 1., 2., 3., 4., 5., 8., 9.][..],
+        ),
     ] {
         let p = prepare(text, style.clone(), width);
         let lines = p.layout(&mut DeterministicShaper { em: 1. }, None);

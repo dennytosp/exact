@@ -1269,7 +1269,7 @@ impl PaintJob {
     fn justifiable_space(&self, p: PreparedRef<'_>, i: usize) -> bool {
         (self.first..self.fit_end).contains(&i)
             && i != self.skipped_space
-            // A no-break space separates words too (CSS Text 3 §8.1).
+            // A no-break space separates words too (CSS Text 3 §7.1).
             && matches!(p.flow.cells[i].ch(), ' ' | '\u{a0}')
     }
 
