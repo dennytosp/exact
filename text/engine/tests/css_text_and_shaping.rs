@@ -62,6 +62,32 @@ fn space_modes_and_source_map() {
     assert_eq!(items.utf16_offset(6), Some(4));
 }
 #[test]
+fn justification_expands_no_break_spaces() {
+    let style = TextStyle {
+        text_align: TextAlign::Justify,
+        ..Default::default()
+    };
+    // Each character advances 1 px. The browser shares the spare room
+    // between both kinds of space and skips the line's last character.
+    for (text, width, expected) in [
+        (
+            "aa\u{a0}bb cc dddddddd",
+            10.,
+            &[0., 1., 2., 4., 5., 6., 8., 9.][..],
+        ),
+        ("aa\u{a0}bb dddddddd", 8., &[0., 1., 2., 6., 7.][..]),
+        ("aa bb\u{a0} dddddddd", 8., &[0., 1., 2., 5., 6., 7.][..]),
+    ] {
+        let p = prepare(text, style.clone(), width);
+        let lines = p.layout(&mut DeterministicShaper { em: 1. }, None);
+        assert_eq!(lines.len(), 2, "{text:?}");
+        assert_eq!(lines[0].used, px(width), "{text:?}");
+        let at: Vec<_> = lines[0].glyphs.iter().map(|g| g.inline).collect();
+        let expected: Vec<_> = expected.iter().map(|&x| px(x)).collect();
+        assert_eq!(at, expected, "{text:?}");
+    }
+}
+#[test]
 fn browser_corpus() {
     let corpus = include_str!("breaks.txt");
     let key = corpus
