@@ -46,34 +46,35 @@ pub fn runs_glyph_equal(a: &ShapedRun, b: &ShapedRun) -> bool {
             .zip(&b.glyphs)
             .all(|(x, y)| key(x) == key(y))
 }
-pub fn joining_run(run: &Run) -> bool {
+
+/// The cursive scripts in CSS Text 3 Appendix D.
+fn cursive(run: &Run) -> bool {
     use exact_text_tables::Script::*;
     matches!(
         run.script,
-        Arabic
-            | Syriac
-            | Mongolian
-            | Nko
-            | Mandaic
-            | PhagsPa
-            | Manichaean
-            | PsalterPahlavi
-            | Adlam
-            | HanifiRohingya
-            | Sogdian
-            | OldUyghur
+        Arabic | HanifiRohingya | Mandaic | Mongolian | Nko | PhagsPa | Syriac
     )
 }
-/// Whether letter spacing follows `c`: in a cursive script, whose letters stay
-/// joined, only a space; elsewhere all but a zero-width format character (CSS Text 3 §8.2).
-pub(crate) fn letter_spaced(run: &Run, c: char) -> bool {
+
+pub fn joining_run(run: &Run) -> bool {
     use exact_text_tables::Script::*;
-    let space = matches!(c, ' ' | '\u{a0}');
-    match run.script {
-        Arabic | HanifiRohingya | Mandaic | Mongolian | Nko | PhagsPa | Syriac => space,
-        _ => !hidden(c),
-    }
+    cursive(run)
+        || matches!(
+            run.script,
+            Manichaean | PsalterPahlavi | Adlam | Sogdian | OldUyghur
+        )
 }
+
+/// CSS Text 3 §7.2.1 suppresses spacing even between unjoined cursive letters.
+pub(crate) fn letter_spaced(run: &Run, base: char) -> bool {
+    if cursive(run) {
+        return matches!(base, ' ' | '\u{a0}');
+    }
+    // A standalone variation selector or combining grapheme joiner takes no gap.
+    !hidden(base)
+        && !matches!(base, '\u{34f}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
 /// A format character that has no glyph of its own on a line.
 pub fn hidden(c: char) -> bool {
     matches!(c,'\u{ad}'|'\u{200b}'|'\u{2060}'|'\u{feff}'|'\u{61c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')

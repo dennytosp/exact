@@ -345,6 +345,7 @@ const COLLAPSED_WRAP: u32 = 1 << 21;
 const BEFORE_SPACE: u32 = 1 << 22;
 const BEFORE_BREAK: u32 = 1 << 23;
 const TAG_SHIFT: u32 = 24;
+const LETTER_SPACING: u32 = 1 << 28;
 const CHAR_MASK: u32 = 0x001F_FFFF;
 
 impl Cell {
@@ -374,13 +375,17 @@ impl Cell {
         self.ch_and_tag & COLLAPSED_WRAP != 0
     }
 
-    pub(crate) fn space_letter(&mut self, follows: bool) {
-        self.ch_and_tag |= u32::from(follows) << 28;
+    pub(crate) fn space_letter(&mut self) {
+        self.ch_and_tag |= LETTER_SPACING;
     }
 
-    /// How many times the cell takes its style's letter spacing: once or not at all.
-    pub(crate) fn letter_spaces(self) -> f64 {
-        f64::from(self.ch_and_tag >> 28)
+    pub(crate) fn add_spacing(self, advance: &mut f64, style: &TextStyle) {
+        if self.ch_and_tag & LETTER_SPACING != 0 {
+            *advance += style.letter_spacing.to_f64();
+        }
+        if self.ch() == ' ' {
+            *advance += style.word_spacing.to_f64();
+        }
     }
 
     #[inline(always)]

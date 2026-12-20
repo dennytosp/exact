@@ -274,20 +274,6 @@ impl Prepared {
                 .await;
         let mut itemization =
             itemize::itemize_steps(&flow, styles, &merged, &cluster_starts, shaper, work).await?;
-        if styles.iter().any(|s| s.letter_spacing != LayoutUnit::ZERO) {
-            // Spacing follows each grapheme cluster, which a mark of another script can
-            // split between runs. The cluster's rightmost scalar carries it, so a mark
-            // with a glyph of its own stays on its base.
-            let (runs, mut start) = (&itemization.runs, 0);
-            for end in cluster_starts.iter().skip(1) {
-                charge!(work);
-                let run = &runs[runs.partition_point(|run| run.bytes.end <= start)];
-                let i = [flow.index(end) - 1, flow.index(start)][usize::from(run.level.0 % 2)];
-                let cell = &mut flow.cells[i];
-                cell.space_letter(shaping::letter_spaced(run, cell.ch()));
-                start = end;
-            }
-        }
         // Emergency wrapping can emit a break at every grapheme. Reserve
         // once so one more keystroke cannot double the restart table.
         let emerg_cap = (!scheduled
@@ -423,10 +409,12 @@ impl Prepared {
             })
         };
         let mut has_joining_runs = false;
+        let mut has_letter_spacing = false;
         for (run_idx, run) in itemization.runs.iter_mut().enumerate() {
             charge!(work);
             has_joining_runs |= shaping::joining_run(run);
             let style = &styles[run.style];
+            has_letter_spacing |= style.letter_spacing != LayoutUnit::ZERO;
             let span = flow.index(run.bytes.start)..flow.index(run.bytes.end);
             let mut shaped = if span.len() == 1 && flow.cells[span.start].is_empty_inline() {
                 shaping::empty_run(run.font)
@@ -514,6 +502,28 @@ impl Prepared {
                     _ => 0,
                 });
             runs.push(cached);
+        }
+        if has_letter_spacing {
+            // A mark can start another run. Classify the whole cluster by its
+            // first scalar and put the gap after its rightmost visual cell.
+            let mut ends = cluster_starts.iter().skip(1);
+            let mut first = 0;
+            for run in &itemization.runs {
+                charge!(work);
+                while flow.byte(first) < run.bytes.end {
+                    charge!(work);
+                    let end = flow.index(ends.next().unwrap());
+                    // X9 removes standalone joiners and other boundary neutrals.
+                    if flow.is_ascii()
+                        || merged.level(first).is_some()
+                            && shaping::letter_spaced(run, flow.cells[first].ch())
+                    {
+                        let edge = if run.level.0 % 2 == 0 { end - 1 } else { first };
+                        flow.cells[edge].space_letter();
+                    }
+                    first = end;
+                }
+            }
         }
         let box_fonts = crate::work::collect(
             work,
@@ -610,10 +620,7 @@ impl Prepared {
                         _ => break_space_items.push(i..i + 1),
                     }
                 }
-                adv += styles[c_style].letter_spacing.to_f64() * c.letter_spaces();
-                if c.ch() == ' ' {
-                    adv += styles[c_style].word_spacing.to_f64()
-                }
+                c.add_spacing(&mut adv, &styles[c_style]);
             }
             // A forced ending in the same text item terminates that item.
             // A separate forced ending leaves the space's soft break intact.
