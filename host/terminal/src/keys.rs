@@ -306,6 +306,12 @@ fn csi_key(intermediates: &[u8], action: char, params: &[u16]) -> Option<Key> {
     let mut utf8 = [0; 4];
     let base: &str = match (intermediates, action, params) {
         // The kitty private-use key numbers apply only to CSI u.
+        // Some terminals report a typing keypad key this way too.
+        (b"", 'u', [code @ 57399..=57413, ..]) => {
+            &"0123456789./*-+"[usize::from(code - 57399)..][..1]
+        }
+        (b"", 'u', [57415, ..]) => "=",
+        (b"", 'u', [57416, ..]) => ",",
         (b"", 'u', [57414, ..]) => "Enter",
         (b"", 'u', [57417, ..]) => "ArrowLeft",
         (b"", 'u', [57418, ..]) => "ArrowRight",
@@ -625,6 +631,30 @@ mod tests {
         }
         // Menu has no name here.
         assert!(decoder.feed(b"\x1b[57363u").is_empty());
+    }
+
+    /// Alacritty reports every keypad key by its kitty number, digits included.
+    #[test]
+    fn kitty_keypad_digits_and_signs_type_their_text() {
+        let typed = |bytes: &str| Decoder::new().feed(bytes.as_bytes());
+        for (code, c) in (57399..).zip("0123456789./*-+".chars()) {
+            assert_eq!(
+                typed(&format!("\x1b[{code}u")),
+                [TermInput::Key(Key::Char(c))]
+            );
+        }
+        for (bytes, key) in [
+            ("\x1b[57415u", Key::Char('=')),
+            ("\x1b[57416u", Key::Char(',')),
+            // Num Lock is no modifier of the key.
+            ("\x1b[57404;129u", Key::Char('5')),
+            ("\x1b[57404;5u", Key::Ctrl('5')),
+            ("\x1b[57413;3u", Key::Chord("Alt++".into())),
+        ] {
+            assert_eq!(typed(bytes), [TermInput::Key(key)], "{bytes:?}");
+        }
+        // A release types nothing.
+        assert_eq!(typed("\x1b[57404;1:3u"), []);
     }
 
     #[test]
