@@ -58,6 +58,16 @@ pub fn joining_run(run: &Run) -> bool {
             | OldUyghur
     )
 }
+/// Whether letter spacing follows `c`: in a cursive script, whose letters stay
+/// joined, only a space; elsewhere all but a zero-width format character (CSS Text 3 §8.2).
+pub(crate) fn letter_spaced(run: &Run, c: char) -> bool {
+    use exact_text_tables::Script::*;
+    let space = matches!(c, ' ' | '\u{a0}');
+    match run.script {
+        Arabic | HanifiRohingya | Mandaic | Mongolian | Nko | PhagsPa | Syriac => space,
+        _ => !hidden(c),
+    }
+}
 /// A format character that has no glyph of its own on a line.
 pub fn hidden(c: char) -> bool {
     matches!(c,'\u{ad}'|'\u{200b}'|'\u{2060}'|'\u{feff}'|'\u{61c}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')

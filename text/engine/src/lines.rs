@@ -494,7 +494,7 @@ impl PreparedRef<'_> {
                     advance += f64::from(g.advance);
                 }
                 if has_spacing && cell.is_text() {
-                    advance += style.letter_spacing.to_f64();
+                    advance += style.letter_spacing.to_f64() * cell.letter_spaces();
                     if cell.ch() == ' ' {
                         advance += style.word_spacing.to_f64();
                     }

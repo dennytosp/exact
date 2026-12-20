@@ -905,3 +905,72 @@ fn conditionally_hanging_spaces_count_toward_max_content() {
         (px(2.), px(2.), true)
     );
 }
+#[test]
+fn letter_spacing_follows_each_grapheme_cluster() {
+    let style = TextStyle {
+        letter_spacing: px(2.),
+        ..Default::default()
+    };
+    let shaper = &mut DeterministicShaper { em: 10. };
+    let settings = Settings {
+        width: px(1000.),
+        ..Default::default()
+    };
+    // Every scalar advances 10 px here. The spacing counts clusters and
+    // skips zero-width format characters (CSS Text 3 §8.2).
+    for (text, scalars, spaced) in [
+        ("cafe", 4., 4.),
+        ("cafe\u{301}", 5., 4.),
+        ("\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", 5., 1.),
+        ("\u{1f44d}\u{1f3fd}", 2., 1.),
+        ("\u{1f1fb}\u{1f1f3}", 2., 1.),
+        ("\u{915}\u{94d}\u{937}", 3., 1.),
+        ("\u{5d1}\u{5bc}\u{5d2}", 3., 2.),
+        ("a\u{200c}b", 3., 2.),
+    ] {
+        let items = Items::plain(text);
+        let styles = [style.clone()];
+        let p = Prepared::new(&items, &styles, settings.clone(), shaper).unwrap();
+        let width = px(scalars * 10. + spaced * 2.);
+        let lines = p.layout(shaper, None);
+        assert_eq!(lines.len(), 1, "{text:?}");
+        assert_eq!(lines[0].used, width, "{text:?}");
+        assert_eq!(p.max_content_width(shaper), width, "{text:?}");
+    }
+    // The zero-width space has no glyph on the line and takes no spacing.
+    let items = Items::plain("a\u{200b}b");
+    let p = Prepared::new(&items, &[style.clone()], settings.clone(), shaper).unwrap();
+    assert_eq!(p.layout(shaper, None)[0].used, px(24.));
+    // A combining mark drawn by its own glyph stays beside its base.
+    let items = Items::plain("e\u{301}x");
+    let p = Prepared::new(&items, &[style], settings, shaper).unwrap();
+    let glyphs = &p.layout(shaper, None)[0].glyphs;
+    let at: Vec<_> = glyphs.iter().map(|g| g.inline).collect();
+    assert_eq!(at, [px(0.), px(10.), px(22.)]);
+}
+#[test]
+fn letter_spacing_leaves_cursive_letters_joined() {
+    let style = TextStyle {
+        letter_spacing: px(2.),
+        ..Default::default()
+    };
+    let shaper = &mut DeterministicShaper { em: 10. };
+    // Only a space is spaced in a cursive script (CSS Text 3 §8.2).
+    for (text, scalars, spaced) in [
+        ("\u{633}\u{644}\u{627}\u{645}", 4., 0.),
+        ("\u{633}\u{644} \u{639}\u{644}", 5., 1.),
+        ("\u{633}\u{a0}\u{639}", 3., 1.),
+        ("ab \u{633}\u{644}", 5., 3.),
+        ("\u{182e}\u{1823}", 2., 0.),
+    ] {
+        let settings = Settings {
+            width: px(1000.),
+            ..Default::default()
+        };
+        let items = Items::plain(text);
+        let p = Prepared::new(&items, &[style.clone()], settings, shaper).unwrap();
+        let width = px(scalars * 10. + spaced * 2.);
+        assert_eq!(p.layout(shaper, None)[0].used, width, "{text:?}");
+        assert_eq!(p.max_content_width(shaper), width, "{text:?}");
+    }
+}

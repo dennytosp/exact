@@ -282,6 +282,20 @@ impl Prepared {
                 .await;
         let mut itemization =
             itemize::itemize_steps(&flow, styles, &merged, &cluster_starts, shaper, work).await?;
+        if styles.iter().any(|s| s.letter_spacing != LayoutUnit::ZERO) {
+            // Spacing follows each grapheme cluster, which a mark of another script can
+            // split between runs. The cluster's rightmost scalar carries it, so a mark
+            // with a glyph of its own stays on its base.
+            let (runs, mut start) = (&itemization.runs, 0);
+            for end in cluster_starts.iter().skip(1) {
+                charge!(work);
+                let run = &runs[runs.partition_point(|run| run.bytes.end <= start)];
+                let i = [flow.index(end) - 1, flow.index(start)][usize::from(run.level.0 % 2)];
+                let cell = &mut flow.cells[i];
+                cell.space_letter(shaping::letter_spaced(run, cell.ch()));
+                start = end;
+            }
+        }
         // Emergency wrapping can emit a break at every grapheme. Reserve
         // once so one more keystroke cannot double the restart table.
         let capacity = if !scheduled
@@ -602,7 +616,7 @@ impl Prepared {
                         _ => break_space_items.push(i..i + 1),
                     }
                 }
-                adv += styles[c_style].letter_spacing.to_f64();
+                adv += styles[c_style].letter_spacing.to_f64() * c.letter_spaces();
                 if c.ch() == ' ' {
                     adv += styles[c_style].word_spacing.to_f64()
                 }

@@ -359,7 +359,8 @@ pub struct AtomicCell {
 pub struct Cell {
     byte: u32,
     /// Bits 0..21 hold the scalar, bit 21 the collapsed wrap, bits 22..24
-    /// a place's following separator and bits 24..28 the tag.
+    /// a place's following separator, bits 24..28 the tag and bit 28 whether
+    /// letter spacing follows.
     ch_and_tag: u32,
 }
 
@@ -381,7 +382,7 @@ impl Cell {
 
     #[inline(always)]
     fn tag(self) -> CellTag {
-        CellTag::from_bits(self.ch_and_tag >> TAG_SHIFT)
+        CellTag::from_bits((self.ch_and_tag >> TAG_SHIFT) & 0xF)
     }
 
     #[inline(always)]
@@ -400,6 +401,15 @@ impl Cell {
 
     pub(crate) fn collapsed_wrap(self) -> bool {
         self.ch_and_tag & COLLAPSED_WRAP != 0
+    }
+
+    pub(crate) fn space_letter(&mut self, follows: bool) {
+        self.ch_and_tag |= u32::from(follows) << 28;
+    }
+
+    /// How many times the cell takes its style's letter spacing: once or not at all.
+    pub(crate) fn letter_spaces(self) -> f64 {
+        f64::from(self.ch_and_tag >> 28)
     }
 
     #[inline(always)]

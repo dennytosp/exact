@@ -778,7 +778,7 @@ impl PaintJob {
         self.ascent = self.ascent.max(extent.above);
         self.descent = self.descent.max(extent.below);
         if c.is_text() {
-            slot.advance += style.letter_spacing.to_f64();
+            slot.advance += style.letter_spacing.to_f64() * c.letter_spaces();
             if c.ch() == ' ' {
                 slot.advance += style.word_spacing.to_f64();
             }
