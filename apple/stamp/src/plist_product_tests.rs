@@ -54,6 +54,71 @@ fn product_module_name_derives_unicode_xid_swift_module_and_avoids_collisions() 
     assert_eq!(product_module_name("ExactVectors"), "ExactVectorsApp");
     assert_eq!(product_module_name("_Concurrency"), "_ConcurrencyApp");
     assert_eq!(product_module_name("@Concurrency"), "_ConcurrencyApp");
+    assert_eq!(product_module_name("BackgroundTasks"), "BackgroundTasksApp");
+}
+
+/// An app module named after a module the Apple host sources import makes
+/// swiftc ignore that `import` ("part of module …; ignoring import"), and the
+/// build fails. Every such module is reserved.
+#[test]
+fn every_module_the_apple_host_sources_import_is_reserved() {
+    fn swift_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !name.starts_with('.')
+                    && !matches!(name.as_str(), "tests" | "test" | "fixtures" | "target")
+                {
+                    swift_files(&path, out);
+                }
+            } else if name.ends_with(".swift") && !name.ends_with("Tests.swift") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    swift_files(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."),
+        &mut files,
+    );
+    assert!(files.len() > 100, "found {} host sources", files.len());
+    let mut missing = std::collections::BTreeSet::new();
+    for file in &files {
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            let words: Vec<_> = line
+                .split_whitespace()
+                .skip_while(|w| w.starts_with('@'))
+                .collect();
+            let ["import", rest @ ..] = words.as_slice() else {
+                continue;
+            };
+            let path = match rest {
+                [kind, path, ..]
+                    if matches!(
+                        *kind,
+                        "class"
+                            | "struct"
+                            | "enum"
+                            | "func"
+                            | "protocol"
+                            | "typealias"
+                            | "var"
+                            | "let"
+                    ) =>
+                {
+                    path
+                }
+                [path, ..] => path,
+                [] => continue,
+            };
+            let module = path.split('.').next().unwrap();
+            if !RESERVED_SWIFT_MODULES.contains(&module) {
+                missing.insert(format!("{module} ({})", file.display()));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "not reserved: {missing:?}");
 }
 
 #[test]
