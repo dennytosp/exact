@@ -145,10 +145,16 @@ pub(super) fn automatic_mass(
             *sum += solid.inertia[i] + solid.volume * shift[i];
         }
     }
-    let back = |x: f32, power: i32| (f64::from(x) * 2f64.powi(-power * k)) as f32;
-    let mass = back(density * volume, 3);
+    // Widened before the product, as in the planar tier, so a density whose
+    // product with a unit moment leaves binary32 still gives a representable
+    // mass. The inertia takes only the density's significand before it is
+    // inverted; its power of two `e` joins the scale back.
+    let mass = (f64::from(density) * f64::from(volume) * 2f64.powi(-3 * k)) as f32;
     valid(mass.is_finite() && mass > 0., "body mass properties")?;
-    let inverse = invert(inertia.map(|x| x * density))?.map(|x| back(x, -5));
+    let e = f64::from(density).log2().floor() as i32;
+    let scaled = |x: f32, by: f64| (f64::from(x) * by) as f32;
+    let inverse = invert(inertia.map(|x| scaled(x, f64::from(density) * 2f64.powi(-e))))?
+        .map(|x| scaled(x, 2f64.powi(5 * k - e)));
     for x in inverse {
         valid(x.is_finite(), "body central inertia")?;
     }
