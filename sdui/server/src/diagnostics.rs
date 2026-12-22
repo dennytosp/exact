@@ -1151,28 +1151,30 @@ pub(crate) fn parse_diagram_attrs(
         .unwrap_or_default();
     // Within the layout's bounds, a missing node list or an edge naming no
     // node is reported on its field, with the closest node id as the fix.
-    if dnodes.is_empty() {
-        return Err(JsonlDiagnostic::new(
-            line_no,
-            op,
-            "nodes",
-            "MISSING_FIELD",
-            "diagram requires at least one node",
-            None,
-        ));
-    }
     if dnodes.len() <= MAX_DIAGRAM_NODES && dedges.len() <= MAX_DIAGRAM_EDGES {
+        if dnodes.is_empty() {
+            return Err(JsonlDiagnostic::new(
+                line_no,
+                op,
+                "nodes",
+                "MISSING_FIELD",
+                "diagram requires at least one node",
+                None,
+            ));
+        }
         let ids = || dnodes.iter().map(|n| n.id.as_str());
         for e in &dedges {
             for (field, id) in [("edges.from", &e.from), ("edges.to", &e.to)] {
                 if !ids().any(|n| n == id) {
+                    // The layout refuses an empty id, so it is no fix.
+                    let near = suggest_closest(id, ids().filter(|n| !n.is_empty()));
                     return Err(JsonlDiagnostic::new(
                         line_no,
                         op,
                         field,
                         "UNKNOWN_REF",
                         format!("diagram edge {field} '{id}' names no node"),
-                        format_did_you_mean(suggest_closest(id, ids())),
+                        format_did_you_mean(near),
                     ));
                 }
             }

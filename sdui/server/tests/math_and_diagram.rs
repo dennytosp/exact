@@ -379,6 +379,13 @@ fn a_diagram_names_the_field_an_edge_or_node_list_is_wrong_in() {
             None,
         ),
         ("[]", "[]", "nodes", "MISSING_FIELD", None),
+        (
+            r#"["","ok"]"#,
+            r#"[["ok","x"]]"#,
+            "edges.to",
+            "UNKNOWN_REF",
+            None,
+        ),
     ] {
         let (ok, first) = diagnose(nodes, edges);
         assert!(!ok, "{nodes} {edges}");
@@ -396,8 +403,14 @@ fn a_diagram_names_the_field_an_edge_or_node_list_is_wrong_in() {
         "[{}]",
         vec![r#"["start","ned"]"#; MAX_DIAGRAM_EDGES + 1].join(",")
     );
-    let (_, first) = diagnose(r#"["start","end"]"#, &many);
-    assert_eq!(first.map(|f| f.1), Some("BUDGET_EXCEEDED".into()));
+    for nodes in [r#"["start","end"]"#, "[]"] {
+        let (_, first) = diagnose(nodes, &many);
+        assert_eq!(
+            first.map(|f| f.1),
+            Some("BUDGET_EXCEEDED".into()),
+            "{nodes}"
+        );
+    }
 }
 
 #[test]
