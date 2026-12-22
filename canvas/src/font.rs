@@ -591,15 +591,16 @@ pub fn parse(input: &str) -> Option<Font> {
             let is_italic = t.eq_ignore_ascii_case("italic");
             font.style = if is_italic { 1 } else { 2 };
             i += 1;
-            // `oblique <angle>`.
+            // `oblique <angle>`. Chrome holds the default angle, 14deg, as `italic`.
             if !is_italic {
-                if let Some(&next) = toks.get(i) {
-                    if ["deg", "grad", "rad", "turn"]
+                let angle = toks.get(i).filter(|next| {
+                    ["deg", "grad", "rad", "turn"]
                         .iter()
                         .any(|u| strip_suffix_ci(next, u).and_then(num).is_some())
-                    {
-                        i += 1;
-                    }
+                });
+                i += usize::from(angle.is_some());
+                if angle.is_none_or(|a| strip_suffix_ci(a, "deg").and_then(num) == Some(14.0)) {
+                    font.style = 1;
                 }
             }
             continue;
@@ -953,6 +954,8 @@ mod tests {
             Some("12px sans-serif")
         );
         assert_eq!(s("oblique 10deg 12px x").as_deref(), Some("12px x"));
+        assert_eq!(s("oblique 12px x").as_deref(), Some("italic 12px x"));
+        assert_eq!(s("oblique 14deg 12px x").as_deref(), Some("italic 12px x"));
         assert_eq!(
             s("normal normal 400 normal 12px a").as_deref(),
             Some("12px a")

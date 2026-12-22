@@ -240,6 +240,18 @@ fontStretch = "expanded"
 fontStretch = "wide"
 ? fontStretch => expanded
 
+## font reads oblique at its default angle as italic, as Chrome does
+font = "oblique 12px a"
+? font => italic 12px a
+font = "OBLIQUE bold 12px a"
+? font => italic bold 12px a
+font = "oblique 14deg 12px a"
+? font => italic 12px a
+font = "oblique 20deg 12px a"
+? font => 12px a
+font = "oblique -14deg 12px a"
+? font => 12px a
+
 ## font reads and writes family names as Chrome does
 font = "12px 'Serif', 'Inherit', 'default', --a, '-1a', '-', 'Math', -webkit-body, 'Arial'"
 ? font => 12px "Serif", "Inherit", "default", "--a", "-1a", "-", "Math", -webkit-body, Arial

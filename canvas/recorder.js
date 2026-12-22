@@ -362,7 +362,9 @@ export function parseFont(input) {
     if (t === "normal") { i++; continue; }
     if (!style && (t === "italic" || t === "oblique")) {
       style = true; f.style = t === "italic" ? 1 : 2; i++;
-      if (t === "oblique" && toks[i] && ["deg", "grad", "rad", "turn"].some((u) => toks[i].toLowerCase().endsWith(u) && fnum(toks[i].slice(0, -u.length)) !== null)) i++;
+      const angle = t === "oblique" && toks[i] && ["deg", "grad", "rad", "turn"].some((u) => toks[i].toLowerCase().endsWith(u) && fnum(toks[i].slice(0, -u.length)) !== null) ? toks[i++].toLowerCase() : null;
+      // Chrome holds `oblique` at its default angle, 14deg, as `italic`.
+      if (t === "oblique" && (angle === null || (angle.endsWith("deg") && fnum(angle.slice(0, -3)) === 14))) f.style = 1;
       continue;
     }
     if (!variant && t === "small-caps") { variant = true; f.caps = 1; i++; continue; }
