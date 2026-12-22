@@ -1056,13 +1056,13 @@ fn aspect(s: &str) -> Option<(Align, bool)> {
     Some((Align::Fit(pos(align.strip_prefix('x')?.get(..3)?)?, pos(align.get(4..)?.strip_prefix('Y')?)?), slice))
 }
 
-/// A length in user units: a number, or a number with `px` in any case.
+/// A length in user units: a number, or a number with `px`.
 fn length(v: Value) -> Option<f32> {
     let n = match v {
         Value::Num(n) => n as f32,
         Value::Str(s) => {
             let t = s.trim();
-            strip_unit(t, "px").unwrap_or(t).parse::<f32>().ok()?
+            t.strip_suffix("px").unwrap_or(t).parse::<f32>().ok()?
         }
         _ => return None,
     };
@@ -1070,7 +1070,7 @@ fn length(v: Value) -> Option<f32> {
 }
 
 /// A dash list repeated to an even count (SVG 2 §13.5.4); `none` or all
-/// zeros is solid.
+/// zeros is solid. As in the check, `px` is read in any case.
 fn dashes(s: &str) -> Option<Vec<f32>> {
     if s.trim() == "none" {
         return Some(vec![]);
@@ -1078,7 +1078,7 @@ fn dashes(s: &str) -> Option<Vec<f32>> {
     let mut d: Vec<f32> = s
         .split(|c: char| c == ',' || c.is_ascii_whitespace())
         .filter(|p| !p.is_empty())
-        .map(|p| length(Value::Str(p)).filter(|v| *v >= 0.0))
+        .map(|p| length(Value::Str(strip_unit(p, "px").unwrap_or(p))).filter(|v| *v >= 0.0))
         .collect::<Option<_>>()?;
     if d.iter().all(|v| *v == 0.0) {
         return Some(Vec::new());
