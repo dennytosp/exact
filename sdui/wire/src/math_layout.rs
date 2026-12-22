@@ -13,8 +13,8 @@ use alloc::vec::Vec;
 pub const MAX_MATH_DEPTH: usize = 12;
 pub const MAX_MATH_NODES: usize = 256;
 pub const MAX_MATH_BYTES: usize = 16_384;
-/// Rows in a matrix, and cells in each row, that encoding and decoding allow.
-const MAX_MATRIX_DIM: usize = 32;
+/// Maximum number of rows per matrix and cells per row.
+pub const MAX_MATRIX_DIM: usize = 32;
 
 /// Structural math box AST (closed MathML Core / native box-layout subset).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +98,7 @@ pub struct MathLayout {
     pub rules: Vec<MathRule>,
 }
 
-/// Validate AST node count and nesting depth ceilings before encoding or layout.
+/// Check node count, nesting depth and matrix dimensions before encoding or layout.
 pub fn validate_math_ast(node: &MathBox) -> Result<usize, WireError> {
     fn walk(n: &MathBox, depth: usize, count: &mut usize) -> Result<(), WireError> {
         if depth > MAX_MATH_DEPTH {
