@@ -445,6 +445,13 @@ fn a_diagram_names_the_field_an_edge_or_node_list_is_wrong_in() {
             "UNKNOWN_REF",
             None,
         ),
+        (
+            r#"["DB1","DB2"]"#,
+            r#"[["DB1","db2"]]"#,
+            "edges.to",
+            "UNKNOWN_REF",
+            fix("DB2"),
+        ),
         ("[]", "[]", "nodes", "MISSING_FIELD", None),
         (
             r#"["","ok"]"#,

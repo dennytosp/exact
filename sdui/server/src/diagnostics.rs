@@ -345,26 +345,24 @@ pub fn is_within_one_edit(a: &str, b: &str) -> bool {
     true
 }
 
-/// Find the closest 1-edit candidate (case-insensitive fallback, exact-case preferred).
+/// Find the closest candidate: the same name in another case, then one edit away,
+/// then one edit away in another case. The first of equals wins.
 pub fn suggest_closest<'a>(
     needle: &str,
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<String> {
     let lower = needle.to_ascii_lowercase();
-    let mut ci_match: Option<&'a str> = None;
-    for cand in candidates {
-        if cand == needle {
-            return Some(cand.to_owned());
-        }
-        if is_within_one_edit(needle, cand) {
-            return Some(cand.to_owned());
-        }
-        let cand_lower = cand.to_ascii_lowercase();
-        if ci_match.is_none() && (cand_lower == lower || is_within_one_edit(&lower, &cand_lower)) {
-            ci_match = Some(cand);
-        }
-    }
-    ci_match.map(str::to_owned)
+    let distance = |cand: &str| match () {
+        _ if cand == needle => Some(0),
+        _ if cand.eq_ignore_ascii_case(needle) => Some(1),
+        _ if is_within_one_edit(needle, cand) => Some(2),
+        _ if is_within_one_edit(&lower, &cand.to_ascii_lowercase()) => Some(3),
+        _ => None,
+    };
+    let near = candidates
+        .into_iter()
+        .filter_map(|c| Some((distance(c)?, c)));
+    near.min_by_key(|(d, _)| *d).map(|(_, c)| c.to_owned())
 }
 
 pub fn format_did_you_mean(suggestion: Option<String>) -> Option<String> {
