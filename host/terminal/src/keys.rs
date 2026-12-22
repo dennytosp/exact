@@ -236,6 +236,21 @@ impl Decoder {
                 }
                 i += 1;
                 start = i + 1;
+            } else if b == 0x1b && matches!(work.get(i + 1), Some(b'P' | b'X' | b'^' | b'_')) {
+                if start < i {
+                    self.parser.advance(&mut self.state, &work[start..i]);
+                    start = i;
+                }
+                // vte would open a DCS, SOS, PM or APC string and swallow every
+                // key after it. The host asks for no such reply, so this is Alt.
+                if !self.state.pasting {
+                    let ch = char::from(work[i + 1]);
+                    self.state
+                        .out
+                        .push(TermInput::Key(Key::Chord(format!("Alt+{ch}"))));
+                    i += 1;
+                    start = i + 1;
+                }
             } else if b == 0x1b && matches!(work.get(i + 1), Some(0x00..=0x1a | 0x1c..=0x1f | 0x7f))
             {
                 if start < i {

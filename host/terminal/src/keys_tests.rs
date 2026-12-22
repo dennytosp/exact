@@ -227,3 +227,28 @@ fn legacy_alt_with_backspace_or_a_control_key_is_one_chord() {
         [chord("Alt+Backspace"), TermInput::Key(Key::Char('d'))]
     );
 }
+
+#[test]
+fn legacy_alt_with_p_x_caret_or_underscore_is_a_chord() {
+    let mut decoder = Decoder::new();
+    for ch in ['P', 'X', '^', '_'] {
+        assert_eq!(
+            decoder.feed(format!("\x1b{ch}c\x03").as_bytes()),
+            [
+                TermInput::Key(Key::Chord(format!("Alt+{ch}"))),
+                TermInput::Key(Key::Char('c')),
+                TermInput::Key(Key::Ctrl('c')),
+            ],
+            "Alt+{ch}"
+        );
+    }
+    // Split across reads: the held ESC and the letter that follows it.
+    assert!(decoder.feed(b"\x1b").is_empty());
+    assert_eq!(
+        decoder.feed(b"Pc"),
+        [
+            TermInput::Key(Key::Chord("Alt+P".into())),
+            TermInput::Key(Key::Char('c')),
+        ]
+    );
+}
