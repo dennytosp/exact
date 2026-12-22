@@ -452,6 +452,31 @@ mod tests {
         }
     }
 
+    /// With both, the plain `href` is the reference, wherever `xlink:href`
+    /// stands (SVG 2 §16.1.6).
+    #[test]
+    fn a_plain_href_wins_over_xlink_href_in_either_order() {
+        let href = PropId::from_name("href").unwrap();
+        for tag in [
+            "<use xlink:href='#a' href='#b'/>",
+            "<use href='#b' xlink:href='#a'/>",
+        ] {
+            let text = format!("<svg xmlns:xlink='http://www.w3.org/1999/xlink'><defs><rect id='a' width='1' height='1'/><rect id='b' width='1' height='1'/></defs>{tag}</svg>");
+            let doc = parse(&text).unwrap();
+            let hrefs: Vec<String> = doc
+                .ops
+                .iter()
+                .filter_map(|op| match op {
+                    SvgOp::SetProp { prop, value, .. } if *prop == href => {
+                        Some(format!("{value:?}"))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(hrefs, ["Str(\"#b\")"], "{tag}");
+        }
+    }
+
     #[test]
     fn a_stylesheet_and_a_style_attribute_cascade_over_presentation_attributes() {
         let doc = parse("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><style>rect{fill:#0f0} .x{fill:#00f}</style><rect id=\"r\" class=\"x\" width=\"1\" height=\"1\" fill=\"#f00\" style=\"stroke:#123456\"/></svg>").unwrap();
