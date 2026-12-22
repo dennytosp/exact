@@ -249,8 +249,13 @@ impl<G: Game> Start<G> {
                     }
                 })?;
                 let mut settings = exact_game_session::PlayerSettings::decode(settings)?;
+                // `persist` keeps the plain save; a game that supplies content
+                // loads it with its content, as `--load` does (`held.rs`).
                 if !save.is_empty() {
-                    session.load(save)?;
+                    match self.supplies() {
+                        true => session.load(&session.with_content(save))?,
+                        false => session.load(save)?,
+                    }
                 }
                 // The next settings write commits the merged table.
                 let conflicts = defaults
