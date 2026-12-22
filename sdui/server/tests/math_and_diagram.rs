@@ -406,6 +406,15 @@ fn lifelines_that_fit_keep_their_dashes() {
     }
 }
 
+/// One edit in the same case comes before the same name in another case.
+#[test]
+fn a_suggestion_prefers_one_edit_to_another_case() {
+    use exact_sdui_server::diagnostics::suggest_closest;
+    let near = |needle, names: &[&str]| suggest_closest(needle, names.iter().copied());
+    assert_eq!(near("id", &["ID", "idx"]).as_deref(), Some("idx"));
+    assert_eq!(near("db2", &["DB1", "DB2"]).as_deref(), Some("DB2"));
+}
+
 /// A misspelled edge endpoint is an unknown reference on its own field, with
 /// the closest node id as the fix, and an empty node list a missing field
 /// (LLP 1219.000 D4.1). Past the layout's bounds the budget is reported.

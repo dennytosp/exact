@@ -345,7 +345,7 @@ pub fn is_within_one_edit(a: &str, b: &str) -> bool {
     true
 }
 
-/// Find the closest candidate: the same name in another case, then one edit away,
+/// Find the closest candidate: one edit away, then the same name in another case,
 /// then one edit away in another case. The first of equals wins.
 pub fn suggest_closest<'a>(
     needle: &str,
@@ -354,8 +354,8 @@ pub fn suggest_closest<'a>(
     let lower = needle.to_ascii_lowercase();
     let distance = |cand: &str| match () {
         _ if cand == needle => Some(0),
-        _ if cand.eq_ignore_ascii_case(needle) => Some(1),
-        _ if is_within_one_edit(needle, cand) => Some(2),
+        _ if is_within_one_edit(needle, cand) => Some(1),
+        _ if cand.eq_ignore_ascii_case(needle) => Some(2),
         _ if is_within_one_edit(&lower, &cand.to_ascii_lowercase()) => Some(3),
         _ => None,
     };
