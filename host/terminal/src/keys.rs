@@ -236,6 +236,21 @@ impl Decoder {
                 }
                 i += 1;
                 start = i + 1;
+            } else if b == 0x1b && matches!(work.get(i + 1), Some(0x00..=0x1a | 0x1c..=0x1f | 0x7f))
+            {
+                if start < i {
+                    self.parser.advance(&mut self.state, &work[start..i]);
+                    start = i;
+                }
+                // vte executes a C0 byte inside an escape sequence without
+                // leaving it, which would make the key after it Alt+key.
+                if !self.state.pasting {
+                    self.state
+                        .out
+                        .extend(alt_of(work[i + 1]).map(TermInput::Key));
+                    i += 1;
+                    start = i + 1;
+                }
             }
             i += 1;
         }
@@ -249,6 +264,24 @@ impl Decoder {
         }
         std::mem::take(&mut self.state.out)
     }
+}
+
+/// The legacy Alt chord for ESC before DEL or a C0 key: xterm's
+/// `metaSendsEscape` puts ESC before the key's own byte (ctlseqs, "Alt and
+/// Meta Keys").
+fn alt_of(byte: u8) -> Option<Key> {
+    let letter;
+    let (base, mods) = match byte {
+        0x7f | 0x08 => ("Backspace", 3),
+        b'\t' => ("Tab", 3),
+        0x1c => ("\\", 7),
+        1..=26 => {
+            letter = [b'a' + byte - 1];
+            (std::str::from_utf8(&letter).ok()?, 7)
+        }
+        _ => return None,
+    };
+    Some(format_modified(base, mods))
 }
 
 fn format_modified(base: &str, mods: u16) -> Key {

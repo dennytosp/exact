@@ -195,3 +195,35 @@ fn xterm_modify_other_keys_preserves_private_use_text() {
         [TermInput::Key(Key::Char('\u{e046}'))]
     );
 }
+
+#[test]
+fn legacy_alt_with_backspace_or_a_control_key_is_one_chord() {
+    let mut decoder = Decoder::new();
+    let chord = |c: &str| TermInput::Key(Key::Chord(c.into()));
+    for (bytes, alt) in [
+        (&b"\x1b\x7f"[..], "Alt+Backspace"),
+        (b"\x1b\x08", "Alt+Backspace"),
+        (b"\x1b\t", "Alt+Tab"),
+        (b"\x1b\x01", "Control+Alt+a"),
+        (b"\x1b\x18", "Control+Alt+x"),
+        (b"\x1b\x1a", "Control+Alt+z"),
+        (b"\x1b\x1c", "Control+Alt+\\"),
+    ] {
+        // The key after it is itself, not Alt+key.
+        let mut typed = bytes.to_vec();
+        typed.push(b'c');
+        assert_eq!(
+            decoder.feed(&typed),
+            [chord(alt), TermInput::Key(Key::Char('c'))],
+            "{bytes:?}"
+        );
+    }
+    // A control byte with no key of its own still ends the Alt.
+    assert_eq!(decoder.feed(b"\x1b\x00c"), [TermInput::Key(Key::Char('c'))]);
+    // Split across reads: the held ESC and the byte that follows it.
+    assert_eq!(decoder.feed(b"x\x1b"), [TermInput::Key(Key::Char('x'))]);
+    assert_eq!(
+        decoder.feed(b"\x7fd"),
+        [chord("Alt+Backspace"), TermInput::Key(Key::Char('d'))]
+    );
+}
