@@ -69,17 +69,18 @@ function hexColor(hex) {
   if (hex.length === 6 || hex.length === 8) return [p(0), p(2), p(4), (hex.length === 8 ? p(6) : 255) / 255];
   return null;
 }
-function component(t) {
+// Only a hue takes an angle (color/src/legacy.rs `Arg`; Chrome drops `rgb(90deg 0 0)`).
+function component(t, hue = false) {
   if (t === "none") return { num: 0 };
   if (t.endsWith("%")) { const v = number(t.slice(0, -1)); return v === null ? null : { pct: v }; }
   for (const [unit, per] of [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]]) {
-    if (t.endsWith(unit)) { const v = number(t.slice(0, -unit.length)); return v === null ? null : { num: v * per }; }
+    if (hue && t.endsWith(unit)) { const v = number(t.slice(0, -unit.length)); return v === null ? null : { num: v * per }; }
   }
   const v = number(t);
   return v === null ? null : { num: v };
 }
 function number(t) {
-  if (!t || !/^[0-9.eE+-]+$/.test(t)) return null;
+  if (!/^[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i.test(t)) return null;
   const v = Number(t);
   return Number.isFinite(v) ? v : null;
 }
@@ -100,16 +101,17 @@ function functional(name, body) {
   let parts, alpha;
   if (legacy) {
     parts = body.split(",").map((p) => p.trim());
-    if (parts.some((p) => !p || p.includes(" ") || p.includes("/"))) return null;
+    // The comma syntax has no `none` (CSS Color 4 §5.1).
+    if (parts.some((p) => !p || p.includes(" ") || p.includes("/") || p === "none")) return null;
     if (parts.length === 4) alpha = parts.pop(); else if (parts.length !== 3) return null;
   } else {
-    const [main, a] = body.includes("/") ? body.split("/") : [body, undefined];
-    if (a !== undefined && !a.trim()) return null;
+    const [main, a, extra] = body.split("/");
+    if (extra !== undefined || (a !== undefined && !a.trim())) return null;
     alpha = a === undefined ? undefined : a.trim();
-    parts = main.trim().split(/\s+/);
+    parts = main.trim().split(/[ \t\n\r\f]+/);
     if (parts.length !== 3) return null;
   }
-  const c = parts.map(component);
+  const c = parts.map((p, i) => component(p, i === 0 && name !== "rgb" && name !== "rgba"));
   if (c.some((x) => !x)) return null;
   const a = alphaOf(alpha);
   if (a === null) return null;
@@ -170,11 +172,11 @@ function wide(name, body) {
   } else kind = WIDE[name];
   if (kind === undefined) return null;
   if (body.includes(",")) return undefined;
-  const [main, a] = body.includes("/") ? body.split("/") : [body, undefined];
-  if (a !== undefined && !a.trim()) return undefined;
-  const parts = main.trim().split(/\s+/);
+  const [main, a, extra] = body.split("/");
+  if (extra !== undefined || (a !== undefined && !a.trim())) return undefined;
+  const parts = main.trim().split(/[ \t\n\r\f]+/);
   if (parts.length !== 3) return undefined;
-  const c = parts.map(component);
+  const c = parts.map((p, i) => component(p, i === 2 && (kind === 1 || kind === 3)));
   if (c.some((x) => !x)) return undefined;
   const pct = [[100, 125, 125], [100, 150, 0], [1, 0.4, 0.4], [1, 0.4, 0], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]][kind] ?? [1, 1, 1];
   const v = [];
