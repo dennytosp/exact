@@ -4,6 +4,7 @@
 
 use exact_vector::record::{
     try_encode, validate_runtime_wire, Align, Cap, Geometry, Join, Node, Paint, Record, Seg, Shape,
+    RUNTIME_MAX_COMPUTED_DASHES,
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -248,6 +249,13 @@ fn layout_sequence(
     let mut vnodes = Vec::new();
     let mut labels = Vec::new();
     let mut cx = vec![0.0f32; n];
+    // A shape computes at most RUNTIME_MAX_COMPUTED_DASHES dashes: a lifeline
+    // 6/4 dashes overrun, past 118 messages, takes longer ones in the same 3:2.
+    let lifeline = (height - pad) - (pad + actor_h);
+    let stretch = match lifeline / 5.0 > RUNTIME_MAX_COMPUTED_DASHES as f32 {
+        true => lifeline / 4_950.0,
+        false => 1.0,
+    };
 
     for (i, actor) in spec.nodes.iter().enumerate() {
         let x = pad + (i as f32) * (actor_w + col_gap);
@@ -260,7 +268,7 @@ fn layout_sequence(
             ],
             stroke,
             1.0,
-            vec![6.0, 4.0],
+            vec![6.0 * stretch, 4.0 * stretch],
         ));
         labels.push(DiagramTextLabel {
             x,

@@ -302,6 +302,45 @@ fn diagrams_flowchart_sequence_and_state_layout_deterministically_and_enforce_bo
     assert!(layout_diagram(&too_many_edges).is_err());
 }
 
+/// Every kind lays out the declared edge ceiling. A sequence lifeline grows a
+/// row per message, and its dashes stay inside the vector record's budget
+/// whether one actor or the most actors take every message.
+#[test]
+fn every_kind_lays_out_the_edge_ceiling() {
+    let node = |i: usize| DiagramNode {
+        id: format!("n{i}"),
+        label: format!("N{i}"),
+    };
+    for (kind, actors) in [
+        (DiagramKind::Flowchart, 2),
+        (DiagramKind::State, 2),
+        (DiagramKind::Sequence, 1),
+        (DiagramKind::Sequence, 2),
+        (DiagramKind::Sequence, MAX_DIAGRAM_NODES / 2),
+        (DiagramKind::Sequence, MAX_DIAGRAM_NODES),
+    ] {
+        for edges in [118, 119, MAX_DIAGRAM_EDGES] {
+            let spec = DiagramSpec {
+                kind,
+                nodes: (0..actors).map(node).collect(),
+                edges: (0..edges)
+                    .map(|i| DiagramEdge {
+                        from: format!("n{}", i % actors),
+                        to: format!("n{}", (i + 1) % actors),
+                        label: None,
+                    })
+                    .collect(),
+            };
+            let laid = layout_diagram(&spec);
+            assert!(
+                laid.is_ok(),
+                "{kind:?}, {actors} nodes, {edges} edges: {:?}",
+                laid.err()
+            );
+        }
+    }
+}
+
 #[test]
 fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
     use exact_sdui_host::ffi::{
