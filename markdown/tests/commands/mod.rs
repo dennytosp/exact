@@ -46,6 +46,43 @@ fn inline_formats_leave_block_prefixes_outside_the_markers() {
 }
 
 #[test]
+fn inline_formats_join_a_format_the_selection_partly_covers() {
+    for (before, command, after) in [
+        ("|**bold** p|lain", Command::Bold, "**|bold p|**lain"),
+        ("one |**two** t|hree", Command::Bold, "one **|two t|**hree"),
+        ("**bo|ld** plain|", Command::Bold, "**|bold plain|**"),
+        ("**bold|** p|lain", Command::Bold, "**|bold p|**lain"),
+        ("|x *it* y|", Command::Italic, "*|x it y|*"),
+        (
+            "|- **one** two\n- three|",
+            Command::Bold,
+            "- **|one two**\n- **three|**",
+        ),
+        ("|~~a~~ b|", Command::Strike, "~~|a b|~~"),
+    ] {
+        assert_eq!(
+            run(before, command.clone()),
+            after,
+            "{before:?} {command:?}"
+        );
+    }
+    // `~~~~` at a line start would open a code fence and hide the line.
+    let source = "~~a~~ b";
+    let change = edit(source, Range::new(0, 7), Command::Strike);
+    let text = change.apply(source);
+    let selected = selection(&text, change.selection);
+    assert_eq!(
+        (selected.formats.as_str(), selected.mixed),
+        ("strike", false)
+    );
+    assert_eq!(plain(&text), "a b");
+    assert_eq!(
+        edit(&text, change.selection, Command::Strike).apply(&text),
+        "a b"
+    );
+}
+
+#[test]
 fn commands_take_the_whole_space_after_a_list_marker() {
     for (before, command, after) in [
         ("-   item|", Command::Newline, "-   item\n-   |"),

@@ -256,8 +256,23 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
             selection: Some(sel.start + m..sel.start + m),
         };
     }
+    // A format the selection partly covers, text or markers, joins it: its own
+    // markers go and one pair wraps the whole run, as typing it would
+    // (`**bold** p|lain` becomes `**bold p**lain`). Code is literal, so its
+    // backticks stay text.
+    let joined: Vec<_> = (analysis.constructs.iter())
+        .filter(|c| c.kind == kind && kind != CODE)
+        .filter(|c| c.outer.start < sel.end && sel.start < c.outer.end)
+        .collect();
+    let sel = joined.iter().fold(sel, |s, c| {
+        s.start.min(c.outer.start)..s.end.max(c.outer.end)
+    });
+    let mut reps: Vec<_> = (joined.iter())
+        .flat_map(|c| [c.outer.start..c.inner.start, c.inner.end..c.outer.end])
+        .map(|r| (r, String::new()))
+        .collect();
+    let mut ends = None;
     // Markers hug each line's content, leaving its block syntax outside.
-    let mut reps = Vec::new();
     for line in (Lines { source }).touched(&sel) {
         let at = sel.start.max(prefix(source, &line).content);
         let end = sel.end.min(line.end);
@@ -273,16 +288,14 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
             } else {
                 (marker.to_string(), marker.to_string())
             };
-            reps.push((at + lead..at + lead, open));
-            reps.push((at + lead + text.len()..at + lead + text.len(), close));
+            let (open_at, close_at) = (at + lead, at + lead + text.len());
+            reps.push((open_at..open_at, open));
+            reps.push((close_at..close_at, close));
+            ends = Some((ends.map_or(open_at, |(first, _)| first), close_at));
         }
     }
-    let selection = match (reps.first(), reps.last()) {
-        (Some(first), Some(last)) => {
-            Some(shift(&reps, first.0.start, true)..shift(&reps, last.0.start, false))
-        }
-        _ => None,
-    };
+    reps.sort_by_key(|(r, _)| (r.start, r.end));
+    let selection = ends.map(|(open, close)| shift(&reps, open, true)..shift(&reps, close, false));
     Draft { reps, selection }
 }
 
