@@ -252,3 +252,31 @@ fn legacy_alt_with_p_x_caret_or_underscore_is_a_chord() {
         ]
     );
 }
+
+#[test]
+fn legacy_alt_with_a_non_ascii_key_is_one_chord() {
+    let mut decoder = Decoder::new();
+    for ch in ['é', 'É', 'ß', '中'] {
+        assert_eq!(
+            decoder.feed(format!("\x1b{ch}c").as_bytes()),
+            [
+                TermInput::Key(Key::Chord(format!("Alt+{ch}"))),
+                TermInput::Key(Key::Char('c')),
+            ],
+            "Alt+{ch}"
+        );
+    }
+    // Split across reads, as the kitty protocol spells the same key.
+    assert!(decoder.feed(b"\x1b").is_empty());
+    assert_eq!(
+        decoder.feed("éc".as_bytes()),
+        [
+            TermInput::Key(Key::Chord("Alt+é".into())),
+            TermInput::Key(Key::Char('c')),
+        ]
+    );
+    assert_eq!(
+        decoder.feed(b"\x1b[233;3u"),
+        [TermInput::Key(Key::Chord("Alt+é".into()))]
+    );
+}

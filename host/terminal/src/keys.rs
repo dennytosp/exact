@@ -236,19 +236,16 @@ impl Decoder {
                 }
                 i += 1;
                 start = i + 1;
-            } else if b == 0x1b && matches!(work.get(i + 1), Some(b'P' | b'X' | b'^' | b'_')) {
+            } else if let Some(ch) = (b == 0x1b).then(|| alt_char(&work[i + 1..])).flatten() {
                 if start < i {
                     self.parser.advance(&mut self.state, &work[start..i]);
                     start = i;
                 }
-                // vte would open a DCS, SOS, PM or APC string and swallow every
-                // key after it. The host asks for no such reply, so this is Alt.
                 if !self.state.pasting {
-                    let ch = char::from(work[i + 1]);
                     self.state
                         .out
                         .push(TermInput::Key(Key::Chord(format!("Alt+{ch}"))));
-                    i += 1;
+                    i += ch.len_utf8();
                     start = i + 1;
                 }
             } else if b == 0x1b && matches!(work.get(i + 1), Some(0x00..=0x1a | 0x1c..=0x1f | 0x7f))
@@ -279,6 +276,21 @@ impl Decoder {
         }
         std::mem::take(&mut self.state.out)
     }
+}
+
+/// The key after an ESC that vte would misread, to read as Alt with it.
+/// `P`, `X`, `^` and `_` open a DCS, SOS, PM or APC string that swallows
+/// every key after it, and the host asks for no such reply. vte reads no
+/// text inside an escape sequence, so a non-ASCII key would be lost.
+fn alt_char(rest: &[u8]) -> Option<char> {
+    let rest = &rest[..rest.len().min(4)];
+    let text = match std::str::from_utf8(rest) {
+        Ok(text) => text,
+        Err(error) => std::str::from_utf8(&rest[..error.valid_up_to()]).ok()?,
+    };
+    let ch = text.chars().next()?;
+    let misread = matches!(ch, 'P' | 'X' | '^' | '_') || (!ch.is_ascii() && !ch.is_control());
+    misread.then_some(ch)
 }
 
 /// The legacy Alt chord for ESC before DEL or a C0 key: xterm's
