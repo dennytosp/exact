@@ -4,16 +4,16 @@
 //! and declarative `<diagram>` (flowchart, sequence, state deterministic auto-layout).
 
 use exact_sdui_server::{
-    compile_tex_to_wire, layout_diagram, lower_math_rules_to_vector, parse_tex_to_math_ast,
     DiagramEdge, DiagramKind, DiagramNode, DiagramSpec, JsonlCompiler, MAX_DIAGRAM_EDGES,
-    MAX_DIAGRAM_NODES,
+    MAX_DIAGRAM_NODES, compile_tex_to_wire, layout_diagram, lower_math_rules_to_vector,
+    parse_tex_to_math_ast,
 };
 use exact_sdui_wire::math_layout::{
-    decode_math_ast, layout_math, GlyphMetrics, MathBox, MathTextMeasurer, PositionedTextRun,
-    ProportionalMathMeasurer,
+    GlyphMetrics, MathBox, MathTextMeasurer, PositionedTextRun, ProportionalMathMeasurer,
+    decode_math_ast, layout_math,
 };
 use exact_vector::record::{
-    decode_runtime, validate_runtime_wire, Geometry, Seg, RUNTIME_MAX_SEGMENTS,
+    Geometry, RUNTIME_MAX_SEGMENTS, Seg, decode_runtime, validate_runtime_wire,
 };
 
 struct ProportionalMeasurer;
@@ -316,8 +316,9 @@ fn apple_elements(wire: &[u8]) -> usize {
                 let [Seg::Move(x0, y0), Seg::Line(x1, y1)] = segs[..] else {
                     panic!("a dashed path is one line");
                 };
-                let length = (x1 - x0).hypot(y1 - y0);
-                2 * (length / s.dashes.iter().sum::<f32>()).ceil() as usize
+                let length = f64::from(x1 - x0).hypot(f64::from(y1 - y0));
+                let period: f64 = s.dashes.iter().map(|d| f64::from(*d)).sum();
+                2 * (length / period).ceil() as usize
             }
             // A move, four lines, four corners and a close.
             _ => 10,
@@ -362,13 +363,47 @@ fn every_kind_lays_out_the_edge_ceiling() {
     }
 }
 
+/// Lifelines that fit the record at 6/4 keep those dashes, up to the last
+/// message that fits.
+#[test]
+fn lifelines_that_fit_keep_their_dashes() {
+    let dashes = |edges: usize| {
+        let spec = DiagramSpec {
+            kind: DiagramKind::Sequence,
+            nodes: (0..4)
+                .map(|i| DiagramNode {
+                    id: format!("n{i}"),
+                    label: format!("N{i}"),
+                })
+                .collect(),
+            edges: (0..edges)
+                .map(|i| DiagramEdge {
+                    from: format!("n{}", i % 4),
+                    to: format!("n{}", (i + 1) % 4),
+                    label: None,
+                })
+                .collect(),
+        };
+        let record = decode_runtime(&layout_diagram(&spec).unwrap().wire).unwrap();
+        let shapes = record.nodes.into_iter().filter_map(|n| n.shape);
+        shapes
+            .map(|s| s.dashes)
+            .find(|d| !d.is_empty())
+            .expect("a lifeline is dashed")
+    };
+    assert_eq!(dashes(51), [6.0, 4.0]);
+    assert!(dashes(52)[0] > 6.0);
+}
+
 /// A misspelled edge endpoint is an unknown reference on its own field, with
 /// the closest node id as the fix, and an empty node list a missing field
 /// (LLP 1219.000 D4.1). Past the layout's bounds the budget is reported.
 #[test]
 fn a_diagram_names_the_field_an_edge_or_node_list_is_wrong_in() {
     let diagnose = |nodes: &str, edges: &str| {
-        let jsonl = format!("{{\"op\":\"init\",\"id\":\"w\",\"title\":\"D\"}}\n{{\"op\":\"node\",\"id\":\"d\",\"parent\":\"root\",\"kind\":\"diagram\",\"diagramKind\":\"flowchart\",\"nodes\":{nodes},\"edges\":{edges}}}\n{{\"op\":\"done\"}}\n");
+        let jsonl = format!(
+            "{{\"op\":\"init\",\"id\":\"w\",\"title\":\"D\"}}\n{{\"op\":\"node\",\"id\":\"d\",\"parent\":\"root\",\"kind\":\"diagram\",\"diagramKind\":\"flowchart\",\"nodes\":{nodes},\"edges\":{edges}}}\n{{\"op\":\"done\"}}\n"
+        );
         let report = exact_sdui_server::dry_run_widget(&jsonl);
         let first = report
             .diagnostics
@@ -437,10 +472,11 @@ fn a_diagram_names_the_field_an_edge_or_node_list_is_wrong_in() {
 #[test]
 fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
     use exact_sdui_host::ffi::{
+        SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_DATA, SDUI_OK,
         exact_sdui_copy_arena_leaf_scene, exact_sdui_host_create, exact_sdui_host_destroy,
-        exact_sdui_mount_x3wd_widget, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_DATA, SDUI_OK,
+        exact_sdui_mount_x3wd_widget,
     };
-    use exact_sdui_host::{decode_sdv1, SDV1_FLAG_CENTERED};
+    use exact_sdui_host::{SDV1_FLAG_CENTERED, decode_sdv1};
 
     let jsonl = r#"
 {"op":"init","id":"stem","title":"Quadratic & Flow"}
@@ -538,10 +574,12 @@ fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
         );
         assert!(diag_texts.contains(&"End"), "missing End: {diag_texts:?}");
         assert!(diag_texts.contains(&"next"), "missing next: {diag_texts:?}");
-        assert!(diag_scene
-            .runs
-            .iter()
-            .all(|r| (r.flags & SDV1_FLAG_CENTERED) != 0));
+        assert!(
+            diag_scene
+                .runs
+                .iter()
+                .all(|r| (r.flags & SDV1_FLAG_CENTERED) != 0)
+        );
 
         // Seeded refusals: non-leaf container node 0 and NaN font_size_pt must fail closed!
         assert_eq!(

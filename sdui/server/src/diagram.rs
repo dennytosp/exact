@@ -3,8 +3,8 @@
 //! (`LLP 1210.000` D6.1, S3b).
 
 use exact_vector::record::{
-    try_encode, validate_runtime_wire, Align, Cap, Geometry, Join, Node, Paint, Record, Seg, Shape,
-    RUNTIME_MAX_COMPUTED_DASHES, RUNTIME_MAX_SEGMENTS,
+    Align, Cap, Geometry, Join, Node, Paint, RUNTIME_MAX_COMPUTED_DASHES, RUNTIME_MAX_SEGMENTS,
+    Record, Seg, Shape, try_encode, validate_runtime_wire,
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -251,15 +251,17 @@ fn layout_sequence(
     let mut cx = vec![0.0f32; n];
     // Apple counts a dashed path after it is cut into dashes, two elements
     // each, against the record's segments. A label box takes ten and a message
-    // five. Divide the rest among the lifelines, less a partial dash, and
-    // lengthen 6/4 dashes in the same 3:2 when a lifeline would take more.
+    // five; the lifelines divide the rest. When 6/4 dashes would take more,
+    // lengthen them in the same 3:2, leaving room for a partial dash.
     let lifeline = (height - pad) - (pad + actor_h);
     let taken = 10 * n + 5 * spec.edges.len();
-    let share = (RUNTIME_MAX_SEGMENTS.saturating_sub(taken) / n.max(1))
-        .min(RUNTIME_MAX_COMPUTED_DASHES)
-        .saturating_sub(2)
-        .max(1);
-    let stretch = (lifeline / 5.0 / share as f32).max(1.0);
+    let share =
+        (RUNTIME_MAX_SEGMENTS.saturating_sub(taken) / n.max(1)).min(RUNTIME_MAX_COMPUTED_DASHES);
+    let stretch = if 2.0 * (lifeline / 10.0).ceil() <= share as f32 {
+        1.0
+    } else {
+        lifeline / 5.0 / share.saturating_sub(2).max(1) as f32
+    };
 
     for (i, actor) in spec.nodes.iter().enumerate() {
         let x = pad + (i as f32) * (actor_w + col_gap);
