@@ -4,7 +4,7 @@
 
 use exact_vector::record::{
     try_encode, validate_runtime_wire, Align, Cap, Geometry, Join, Node, Paint, Record, Seg, Shape,
-    RUNTIME_MAX_COMPUTED_DASHES,
+    RUNTIME_MAX_COMPUTED_DASHES, RUNTIME_MAX_SEGMENTS,
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -249,13 +249,17 @@ fn layout_sequence(
     let mut vnodes = Vec::new();
     let mut labels = Vec::new();
     let mut cx = vec![0.0f32; n];
-    // A shape computes at most RUNTIME_MAX_COMPUTED_DASHES dashes: a lifeline
-    // 6/4 dashes overrun, past 118 messages, takes longer ones in the same 3:2.
+    // Apple counts a dashed path after it is cut into dashes, two elements
+    // each, against the record's segments. A label box takes ten and a message
+    // five. Divide the rest among the lifelines, less a partial dash, and
+    // lengthen 6/4 dashes in the same 3:2 when a lifeline would take more.
     let lifeline = (height - pad) - (pad + actor_h);
-    let stretch = match lifeline / 5.0 > RUNTIME_MAX_COMPUTED_DASHES as f32 {
-        true => lifeline / 4_950.0,
-        false => 1.0,
-    };
+    let taken = 10 * n + 5 * spec.edges.len();
+    let share = (RUNTIME_MAX_SEGMENTS.saturating_sub(taken) / n.max(1))
+        .min(RUNTIME_MAX_COMPUTED_DASHES)
+        .saturating_sub(2)
+        .max(1);
+    let stretch = (lifeline / 5.0 / share as f32).max(1.0);
 
     for (i, actor) in spec.nodes.iter().enumerate() {
         let x = pad + (i as f32) * (actor_w + col_gap);

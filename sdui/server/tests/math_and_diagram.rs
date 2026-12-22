@@ -12,7 +12,9 @@ use exact_sdui_wire::math_layout::{
     decode_math_ast, layout_math, GlyphMetrics, MathBox, MathTextMeasurer, PositionedTextRun,
     ProportionalMathMeasurer,
 };
-use exact_vector::record::validate_runtime_wire;
+use exact_vector::record::{
+    decode_runtime, validate_runtime_wire, Geometry, Seg, RUNTIME_MAX_SEGMENTS,
+};
 
 struct ProportionalMeasurer;
 
@@ -302,6 +304,27 @@ fn diagrams_flowchart_sequence_and_state_layout_deterministically_and_enforce_bo
     assert!(layout_diagram(&too_many_edges).is_err());
 }
 
+/// The path elements `VectorRecord.decodeRuntime` counts on Apple, which cuts a
+/// dashed path into dashes first: a move and a line for each.
+fn apple_elements(wire: &[u8]) -> usize {
+    let record = decode_runtime(wire).unwrap();
+    let shapes = record.nodes.iter().filter_map(|n| n.shape.as_ref());
+    shapes
+        .map(|s| match &s.geometry {
+            Geometry::Path(segs) if s.dashes.is_empty() => segs.len(),
+            Geometry::Path(segs) => {
+                let [Seg::Move(x0, y0), Seg::Line(x1, y1)] = segs[..] else {
+                    panic!("a dashed path is one line");
+                };
+                let length = (x1 - x0).hypot(y1 - y0);
+                2 * (length / s.dashes.iter().sum::<f32>()).ceil() as usize
+            }
+            // A move, four lines, four corners and a close.
+            _ => 10,
+        })
+        .sum()
+}
+
 /// Every kind lays out the declared edge ceiling. A sequence lifeline grows a
 /// row per message, and its dashes stay inside the vector record's budget
 /// whether one actor or the most actors take every message.
@@ -319,7 +342,7 @@ fn every_kind_lays_out_the_edge_ceiling() {
         (DiagramKind::Sequence, MAX_DIAGRAM_NODES / 2),
         (DiagramKind::Sequence, MAX_DIAGRAM_NODES),
     ] {
-        for edges in [118, 119, MAX_DIAGRAM_EDGES] {
+        for edges in [1, 118, 119, MAX_DIAGRAM_EDGES] {
             let spec = DiagramSpec {
                 kind,
                 nodes: (0..actors).map(node).collect(),
@@ -331,12 +354,10 @@ fn every_kind_lays_out_the_edge_ceiling() {
                     })
                     .collect(),
             };
-            let laid = layout_diagram(&spec);
-            assert!(
-                laid.is_ok(),
-                "{kind:?}, {actors} nodes, {edges} edges: {:?}",
-                laid.err()
-            );
+            let case = format!("{kind:?}, {actors} nodes, {edges} edges");
+            let laid = layout_diagram(&spec).unwrap_or_else(|e| panic!("{case}: {e}"));
+            let drawn = apple_elements(&laid.wire);
+            assert!(drawn <= RUNTIME_MAX_SEGMENTS, "{case}: {drawn} elements");
         }
     }
 }
