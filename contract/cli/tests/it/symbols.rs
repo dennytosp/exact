@@ -368,25 +368,32 @@ component App
     assert_eq!(std::fs::read_dir(&f.0).unwrap().count(), 1);
 }
 
-/// A width query and a reduced-motion style read a viewport resource that
-/// the compiler adds; an authored one still names its source.
 #[test]
-fn a_viewport_the_compiler_adds_names_no_source() {
+fn a_viewport_the_compiler_adds_has_no_symbols() {
     let f = Fixture::new("added-viewport");
-    let viewport_source = |graph: &Value| {
-        defs(graph)
-            .iter()
-            .any(|d| d["kind"] == "source" && d["name"] == "exactViewport")
-    };
     for source in [
         "component App:\n  view:\n    text(\"a\", opacity=1):\n      @media (min-width: 500px):\n        opacity=0.5\n",
         "style A:\n  opacity=0.2\n  when env.reducedMotion:\n    opacity=0.6\ncomponent App:\n  view:\n    text(\"a\", class=A)\n",
     ] {
-        assert!(!viewport_source(&f.query(source)), "{source}");
-        assert!(!viewport_source(&f.editor_query(source)), "{source}");
+        for graph in [f.query(source), f.editor_query(source)] {
+            definition(&graph, "component", "App", None);
+            for symbol in defs(&graph).iter().chain(refs(&graph)) {
+                assert_eq!(spelling(symbol), symbol["name"], "{symbol}");
+            }
+        }
     }
-    let authored = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text `${viewport.width}`\n";
-    assert!(viewport_source(&f.query(authored)));
+}
+
+#[test]
+fn reusing_an_authored_viewport_keeps_only_the_written_width_read() {
+    let f = Fixture::new("reused-viewport");
+    let source = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text(`${viewport.width}`, opacity=1):\n      @media (max-width: 500px):\n        opacity=0.5\n";
+    for graph in [f.query(source), f.editor_query(source)] {
+        let call = definition(&graph, "source", "exactViewport", None);
+        assert_eq!(spelling(call), "exactViewport");
+        let width = refs(&graph).iter().filter(|r| r["name"] == "width");
+        assert_eq!(width.map(spelling).collect::<Vec<_>>(), ["width"]);
+    }
 }
 
 #[test]
