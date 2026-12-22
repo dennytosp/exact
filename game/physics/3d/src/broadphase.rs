@@ -318,18 +318,20 @@ impl Derived {
         std::iter::once(root).chain(self.children(root).iter().copied())
     }
 
+    /// The owning root and the pose in its frame; a pose on the path is
+    /// checked only once a root owns it, as the planar tier checks it.
     fn owner(w: &World, e: Entity) -> Result<Option<(Entity, Pose)>, StepError> {
-        let mut local = Pose::IDENTITY;
+        let mut local = Ok(Pose::IDENTITY);
         let mut owner = e;
         while !w.has::<RigidBody3D>(owner) {
             let Some(parent) = w.parent(owner) else {
                 return Ok(None);
             };
             let p = w.get::<Transform>(owner).map_or(Pose::IDENTITY, |p| p.0);
-            local = rigid_pose(p)?.compose(local);
+            local = local.and_then(|local| rigid_pose(p).map(|p| p.compose(local)));
             owner = parent;
         }
-        Ok(Some((owner, local)))
+        Ok(Some((owner, local?)))
     }
     /// Whether the row of column `T` that `id` holds is the one the index read
     /// at `since` ([`inputs::Indexed`]); an index without a proxy for it, or
