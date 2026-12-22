@@ -341,6 +341,65 @@ fn every_kind_lays_out_the_edge_ceiling() {
     }
 }
 
+/// A misspelled edge endpoint is an unknown reference on its own field, with
+/// the closest node id as the fix, and an empty node list a missing field
+/// (LLP 1219.000 D4.1). Past the layout's bounds the budget is reported.
+#[test]
+fn a_diagram_names_the_field_an_edge_or_node_list_is_wrong_in() {
+    let diagnose = |nodes: &str, edges: &str| {
+        let jsonl = format!("{{\"op\":\"init\",\"id\":\"w\",\"title\":\"D\"}}\n{{\"op\":\"node\",\"id\":\"d\",\"parent\":\"root\",\"kind\":\"diagram\",\"diagramKind\":\"flowchart\",\"nodes\":{nodes},\"edges\":{edges}}}\n{{\"op\":\"done\"}}\n");
+        let report = exact_sdui_server::dry_run_widget(&jsonl);
+        let first = report
+            .diagnostics
+            .first()
+            .map(|d| (d.field.clone(), d.code.clone(), d.fix.clone()));
+        (report.ok, first)
+    };
+    let fix = |id: &str| Some(format!("did you mean '{id}'?"));
+    for (nodes, edges, field, code, want) in [
+        (
+            r#"["start","end"]"#,
+            r#"[["start","ned"]]"#,
+            "edges.to",
+            "UNKNOWN_REF",
+            fix("end"),
+        ),
+        (
+            r#"["start","end"]"#,
+            r#"[{"from":"strat","to":"end"}]"#,
+            "edges.from",
+            "UNKNOWN_REF",
+            fix("start"),
+        ),
+        (
+            r#"["start","end"]"#,
+            r#"[["start","nowhere"]]"#,
+            "edges.to",
+            "UNKNOWN_REF",
+            None,
+        ),
+        ("[]", "[]", "nodes", "MISSING_FIELD", None),
+    ] {
+        let (ok, first) = diagnose(nodes, edges);
+        assert!(!ok, "{nodes} {edges}");
+        assert_eq!(
+            first,
+            Some((field.into(), code.into(), want)),
+            "{nodes} {edges}"
+        );
+    }
+    assert_eq!(
+        diagnose(r#"["start","end"]"#, r#"[["start","end"]]"#),
+        (true, None)
+    );
+    let many = format!(
+        "[{}]",
+        vec![r#"["start","ned"]"#; MAX_DIAGRAM_EDGES + 1].join(",")
+    );
+    let (_, first) = diagnose(r#"["start","end"]"#, &many);
+    assert_eq!(first.map(|f| f.1), Some("BUDGET_EXCEEDED".into()));
+}
+
 #[test]
 fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
     use exact_sdui_host::ffi::{

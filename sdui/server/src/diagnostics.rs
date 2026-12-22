@@ -2,7 +2,10 @@
 //! Damerau-Levenshtein spelling repair, compact `<= 1,500 B` schema card, and headless
 //! `< 1 ms` `dry_run_widget()` verifier (`LLP 1219.000` D4, `P13`, `P15`).
 
-use crate::diagram::{layout_diagram, DiagramEdge, DiagramKind, DiagramNode, DiagramSpec};
+use crate::diagram::{
+    layout_diagram, DiagramEdge, DiagramKind, DiagramNode, DiagramSpec, MAX_DIAGRAM_EDGES,
+    MAX_DIAGRAM_NODES,
+};
 use crate::expr_parser::{checked_formula, FormulaError, ParseCtx, ParseError};
 use crate::jsonl::JsonlCompiler;
 use exact_engine_wire::DecodeBudget;
@@ -1146,6 +1149,35 @@ pub(crate) fn parse_diagram_attrs(
         })
         .transpose()?
         .unwrap_or_default();
+    // Within the layout's bounds, a missing node list or an edge naming no
+    // node is reported on its field, with the closest node id as the fix.
+    if dnodes.is_empty() {
+        return Err(JsonlDiagnostic::new(
+            line_no,
+            op,
+            "nodes",
+            "MISSING_FIELD",
+            "diagram requires at least one node",
+            None,
+        ));
+    }
+    if dnodes.len() <= MAX_DIAGRAM_NODES && dedges.len() <= MAX_DIAGRAM_EDGES {
+        let ids = || dnodes.iter().map(|n| n.id.as_str());
+        for e in &dedges {
+            for (field, id) in [("edges.from", &e.from), ("edges.to", &e.to)] {
+                if !ids().any(|n| n == id) {
+                    return Err(JsonlDiagnostic::new(
+                        line_no,
+                        op,
+                        field,
+                        "UNKNOWN_REF",
+                        format!("diagram edge {field} '{id}' names no node"),
+                        format_did_you_mean(suggest_closest(id, ids())),
+                    ));
+                }
+            }
+        }
+    }
     let lowered = layout_diagram(&DiagramSpec {
         kind: dkind,
         nodes: dnodes,
