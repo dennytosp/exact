@@ -9,8 +9,8 @@ use std::collections::HashMap;
 
 use exact_plan::{ArmsId, BindingKind, NodesId, NodesRow, Opcode, Plan, RegionKind, RegionsRow};
 use exact_svg_parse::{
-    self as svg, parse_color_value, NodeType, ParsedColor, PropId, Seg as KSeg, StyleId, SvgPaint as KPaint,
-    TransformList,
+    self as svg, parse_color_value, transform::strip_unit, NodeType, ParsedColor, PropId, Seg as KSeg, StyleId,
+    SvgPaint as KPaint, TransformList,
 };
 
 use crate::{record::*, Catalogue};
@@ -1056,13 +1056,13 @@ fn aspect(s: &str) -> Option<(Align, bool)> {
     Some((Align::Fit(pos(align.strip_prefix('x')?.get(..3)?)?, pos(align.get(4..)?.strip_prefix('Y')?)?), slice))
 }
 
-/// A length in user units: a number, or a number with `px`.
+/// A length in user units: a number, or a number with `px` in any case.
 fn length(v: Value) -> Option<f32> {
     let n = match v {
         Value::Num(n) => n as f32,
         Value::Str(s) => {
             let t = s.trim();
-            t.strip_suffix("px").unwrap_or(t).parse::<f32>().ok()?
+            strip_unit(t, "px").unwrap_or(t).parse::<f32>().ok()?
         }
         _ => return None,
     };

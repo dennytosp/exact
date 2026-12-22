@@ -73,6 +73,24 @@ fn an_empty_conditional_arm_keeps_the_drawing() {
 }
 
 #[test]
+fn a_dash_length_takes_px_in_any_case() {
+    for dashes in ["5 2", "5px 2px", "5PX 2Px"] {
+        let source = format!(
+            r##"component App:
+  view:
+    column:
+      svg width=24 height=24 viewBox="0 0 24 24":
+        line x1=2 y1=12 x2=22 y2=12 stroke="#000" stroke-width=2 stroke-dasharray="{dashes}"
+"##
+        );
+        let (records, refusals) = lower_plan(&contract::compile(&source).unwrap(), None);
+        assert!(refusals.is_empty(), "{dashes}: {refusals:?}");
+        let line = records[0].record.nodes[0].shape.as_ref().unwrap();
+        assert_eq!(line.dashes, [5.0, 2.0], "{dashes}");
+    }
+}
+
+#[test]
 fn the_implicit_empty_drawing_counts_toward_the_arm_limit() {
     for branches in [31, 32] {
         let mut source = String::from("component App:\n  state selected = 0\n  view:\n    svg width=40 height=24:\n");
