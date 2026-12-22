@@ -428,7 +428,7 @@ fn parse_declarations(
             continue;
         };
         let name = name.trim().to_ascii_lowercase();
-        let value = value.trim().trim_end_matches("!important").trim();
+        let value = unmarked(value);
         if !name.is_empty() && !value.is_empty() {
             if *count >= most {
                 return Err(Limit::Declarations);
@@ -438,6 +438,18 @@ fn parse_declarations(
         }
     }
     Ok(out)
+}
+
+/// `value` trimmed and without a final `!important`, which CSS reads in any
+/// case and with space after the `!` (CSS Syntax 3 §5.4.6).
+fn unmarked(value: &str) -> &str {
+    let value = value.trim();
+    let at = value.len().saturating_sub("important".len());
+    value
+        .get(at..)
+        .filter(|word| word.eq_ignore_ascii_case("important"))
+        .and_then(|_| value[..at].trim_end().strip_suffix('!'))
+        .map_or(value, str::trim)
 }
 
 /// `a: b; c: d` as pairs, names lowercased and values trimmed; `!important`
@@ -450,7 +462,7 @@ pub fn declarations(text: &str) -> Vec<(String, String)> {
             continue;
         };
         let name = name.trim().to_ascii_lowercase();
-        let value = value.trim().trim_end_matches("!important").trim();
+        let value = unmarked(value);
         if !name.is_empty() && !value.is_empty() {
             out.push((name, value.to_string()));
         }

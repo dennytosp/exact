@@ -427,6 +427,31 @@ mod tests {
         }
     }
 
+    /// CSS reads `!important` in any case and with space after the `!`
+    /// (CSS Syntax 3 §5.4.6): the value without it is kept, in a rule or in
+    /// `style=""`, over the attribute's red.
+    #[test]
+    fn an_important_mark_in_any_case_keeps_its_value() {
+        let head = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\">";
+        for mark in [
+            "",
+            "!important",
+            "! important",
+            "!IMPORTANT",
+            " !Important ",
+        ] {
+            for text in [
+                format!("{head}<rect width=\"1\" height=\"1\" fill=\"#f00\" style=\"fill:#00f {mark}\"/></svg>"),
+                format!("{head}<style>rect{{fill:#00f {mark}}}</style><rect width=\"1\" height=\"1\" fill=\"#f00\"/></svg>"),
+            ] {
+                let doc = parse(&text).unwrap();
+                let fill = format!("{:?}", node_style(&doc, doc.svg + 1).fill);
+                assert!(fill.contains("65535"), "{text}: {fill}");
+                assert!(doc.warnings.is_empty(), "{text}: {:?}", doc.warnings);
+            }
+        }
+    }
+
     #[test]
     fn a_stylesheet_and_a_style_attribute_cascade_over_presentation_attributes() {
         let doc = parse("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"><style>rect{fill:#0f0} .x{fill:#00f}</style><rect id=\"r\" class=\"x\" width=\"1\" height=\"1\" fill=\"#f00\" style=\"stroke:#123456\"/></svg>").unwrap();
