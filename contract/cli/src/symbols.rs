@@ -829,8 +829,11 @@ impl<'a> Resolver<'a> {
                 self.expr(&b.expr);
             }
             for r in &c.resources {
-                self.graph
-                    .source(&r.source, self.file.names.sources[&r.span]);
+                // A media query or a reduced-motion style reads a viewport
+                // resource the compiler adds; it names no source in the file.
+                if let Some(&at) = self.file.names.sources.get(&r.span) {
+                    self.graph.source(&r.source, at);
+                }
                 // Over a list, the arguments and the key read the element.
                 if let Some(each) = &r.each {
                     self.expr(&each.list);

@@ -368,6 +368,27 @@ component App
     assert_eq!(std::fs::read_dir(&f.0).unwrap().count(), 1);
 }
 
+/// A width query and a reduced-motion style read a viewport resource that
+/// the compiler adds; an authored one still names its source.
+#[test]
+fn a_viewport_the_compiler_adds_names_no_source() {
+    let f = Fixture::new("added-viewport");
+    let viewport_source = |graph: &Value| {
+        defs(graph)
+            .iter()
+            .any(|d| d["kind"] == "source" && d["name"] == "exactViewport")
+    };
+    for source in [
+        "component App:\n  view:\n    text(\"a\", opacity=1):\n      @media (min-width: 500px):\n        opacity=0.5\n",
+        "style A:\n  opacity=0.2\n  when env.reducedMotion:\n    opacity=0.6\ncomponent App:\n  view:\n    text(\"a\", class=A)\n",
+    ] {
+        assert!(!viewport_source(&f.query(source)), "{source}");
+        assert!(!viewport_source(&f.editor_query(source)), "{source}");
+    }
+    let authored = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text `${viewport.width}`\n";
+    assert!(viewport_source(&f.query(authored)));
+}
+
 #[test]
 fn imported_fonts_keep_their_declaration_and_use_locations() {
     let f = Fixture::new("font-imports");
