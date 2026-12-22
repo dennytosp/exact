@@ -246,7 +246,7 @@ pub fn parse_formula(input: &str, ctx: &ParseCtx<'_>) -> Result<FormulaExpr, Par
         ctx,
     };
     let error = match p.ternary(0) {
-        Ok(expr) if *p.peek() == Tok::Eof => return Ok(expr),
+        Ok(expr) if *p.peek() == Tok::Eof => return within_depth(expr),
         Ok(_) => ParseError(format!("trailing token {:?}", p.peek())),
         Err(error) => error,
     };
@@ -284,7 +284,39 @@ pub fn parse_interp(template: &str, ctx: &ParseCtx<'_>) -> Result<FormulaExpr, P
     if lit_start < bytes.len() {
         parts.push(InterpPart::Literal(template[lit_start..].to_owned()));
     }
-    Ok(FormulaExpr::Interp(parts))
+    within_depth(FormulaExpr::Interp(parts))
+}
+
+/// Refuses a formula deeper than the wire carries, counted as the wire
+/// counts it: one level per node below the root (`validate_expr`).
+fn within_depth(expr: FormulaExpr) -> Result<FormulaExpr, ParseError> {
+    fn depth(expr: &FormulaExpr) -> usize {
+        let below = |e: &FormulaExpr| 1 + depth(e);
+        match expr {
+            FormulaExpr::Lit(_) | FormulaExpr::Cell(_) | FormulaExpr::Calc(_) => 0,
+            FormulaExpr::LoopVar => 0,
+            FormulaExpr::Unary(_, e) | FormulaExpr::Format(e, _) => below(e),
+            FormulaExpr::TableLookup { row_idx: e, .. } => below(e),
+            FormulaExpr::TableCount { rhs: e, .. } => below(e),
+            FormulaExpr::Binary(_, a, b) => below(a).max(below(b)),
+            FormulaExpr::Ternary(c, t, f) => below(c).max(below(t)).max(below(f)),
+            FormulaExpr::Math(_, args) => args.iter().map(below).max().unwrap_or(0),
+            FormulaExpr::Interp(parts) => parts
+                .iter()
+                .filter_map(|part| match part {
+                    InterpPart::Expr(e) => Some(below(e)),
+                    InterpPart::Literal(_) => None,
+                })
+                .max()
+                .unwrap_or(0),
+        }
+    }
+    if depth(&expr) > MAX_EXPR_DEPTH {
+        return Err(ParseError(format!(
+            "formula exceeds max depth {MAX_EXPR_DEPTH}"
+        )));
+    }
+    Ok(expr)
 }
 
 struct Parser<'a> {
@@ -312,9 +344,11 @@ impl<'a> Parser<'a> {
             )))
         }
     }
+    // Guards the stack only: a call nests the parser four steps and a
+    // parenthesis three. The depth the wire counts is `within_depth`'s.
     fn check_depth(depth: usize) -> Result<(), ParseError> {
-        if depth > MAX_EXPR_DEPTH {
-            Err(ParseError("formula exceeds max depth 16".into()))
+        if depth > 6 * MAX_EXPR_DEPTH {
+            Err(ParseError("formula nests too deeply".into()))
         } else {
             Ok(())
         }

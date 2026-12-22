@@ -264,3 +264,70 @@ fn seeded_expr_parser_utf8_escape_and_jsonl_streaming_caps_hold() {
         .expect_err("257th row must be refused");
     assert_eq!(over_row.code, "BUDGET_EXCEEDED");
 }
+
+fn widget(lines: &[&str]) -> String {
+    let mut doc = vec![
+        r#"{"op":"init","id":"w","title":"W"}"#,
+        r#"{"op":"cell","id":"a","kind":"number","value":150}"#,
+        r#"{"op":"cell","id":"b","kind":"number","value":100}"#,
+    ];
+    doc.extend_from_slice(lines);
+    doc.push(r#"{"op":"done"}"#);
+    doc.join("\n")
+}
+
+#[test]
+fn a_formula_is_as_deep_as_the_tree_it_builds() {
+    use exact_sdui_server::{parse_formula, ParseCtx};
+    let cells = [("a".to_string(), 0), ("b".to_string(), 1)].into();
+    let calcs = Default::default();
+    let ctx = ParseCtx {
+        cells: &cells,
+        calcs: &calcs,
+        tables: &[],
+        loop_var: None,
+    };
+    let nest =
+        |open: &str, close: &str, n: usize| format!("{}a{}", open.repeat(n), close.repeat(n));
+    let chain = |n: usize| vec!["a"; n].join(" + ");
+    // Parentheses add no level; a call, a sign and an operator add one each.
+    for (formula, fits) in [
+        (
+            "max(0, min(100, round((a - b) / b * 100)))".to_string(),
+            true,
+        ),
+        (nest("(", ")", 24), true),
+        (nest("abs(", ")", 16), true),
+        (nest("abs(", ")", 17), false),
+        (nest("-(", ")", 16), true),
+        (nest("-(", ")", 17), false),
+        (nest("a ? b : ", "", 16), true),
+        (nest("a ? b : ", "", 17), false),
+        (chain(17), true),
+        (chain(18), false),
+    ] {
+        let parsed = parse_formula(&formula, &ctx);
+        assert_eq!(parsed.is_ok(), fits, "{formula}: {parsed:?}");
+    }
+    let rep = exact_sdui_server::dry_run_widget(&widget(&[
+        r#"{"op":"calc","id":"growth","expr":"max(0, min(100, round((a - b) / b * 100)))"}"#,
+        r#"{"op":"node","id":"t","parent":"root","kind":"text","text":"Growth: {growth}"}"#,
+    ]));
+    assert!(rep.ok, "{:?}", rep.diagnostics);
+    assert_eq!(
+        (rep.degraded_calcs, &rep.preview_texts[..]),
+        (0, &["Growth: 50".to_string()][..])
+    );
+    // Text wraps its parts one level down, and the line that is too deep says so.
+    for (terms, fits) in [(16, true), (17, false)] {
+        let text = format!(
+            r#"{{"op":"node","id":"t","parent":"root","kind":"text","text":"Sum: {{{}}}"}}"#,
+            chain(terms)
+        );
+        let rep = exact_sdui_server::dry_run_widget(&widget(&[&text]));
+        assert_eq!(rep.ok, fits, "{terms} terms: {:?}", rep.diagnostics);
+        if !fits {
+            assert_eq!(rep.diagnostics[0].op, "node", "{:?}", rep.diagnostics);
+        }
+    }
+}
