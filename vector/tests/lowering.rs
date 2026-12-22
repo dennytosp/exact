@@ -88,6 +88,9 @@ fn a_dash_length_takes_px_in_any_case() {
         let line = records[0].record.nodes[0].shape.as_ref().unwrap();
         assert_eq!(line.dashes, [5.0, 2.0], "{dashes}");
     }
+    let doubled = "component App:\n  view:\n    column:\n      svg width=24 height=24 viewBox=\"0 0 24 24\":\n        line x1=2 y1=12 x2=22 y2=12 stroke=\"#000\" stroke-dasharray=`${\"5px\"}px 2`\n";
+    let (_, refusals) = lower_plan(&contract::compile(doubled).unwrap(), None);
+    assert!(!refusals.is_empty(), "a length carries one unit");
 }
 
 #[test]

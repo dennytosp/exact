@@ -1070,15 +1070,16 @@ fn length(v: Value) -> Option<f32> {
 }
 
 /// A dash list repeated to an even count (SVG 2 §13.5.4); `none` or all
-/// zeros is solid. As in the check, `px` is read in any case.
+/// zeros is solid. A length may carry one `px`, in any case, as the check reads it.
 fn dashes(s: &str) -> Option<Vec<f32>> {
-    if s.trim() == "none" {
+    let s = s.trim();
+    if s == "none" {
         return Some(vec![]);
     }
     let mut d: Vec<f32> = s
         .split(|c: char| c == ',' || c.is_ascii_whitespace())
         .filter(|p| !p.is_empty())
-        .map(|p| length(Value::Str(strip_unit(p, "px").unwrap_or(p))).filter(|v| *v >= 0.0))
+        .map(|p| strip_unit(p, "px").unwrap_or(p).parse().ok().filter(|v: &f32| v.is_finite() && *v >= 0.0))
         .collect::<Option<_>>()?;
     if d.iter().all(|v| *v == 0.0) {
         return Some(Vec::new());
