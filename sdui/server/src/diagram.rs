@@ -3,8 +3,8 @@
 //! (`LLP 1210.000` D6.1, S3b).
 
 use exact_vector::record::{
-    Align, Cap, Geometry, Join, Node, Paint, RUNTIME_MAX_COMPUTED_DASHES, RUNTIME_MAX_SEGMENTS,
-    Record, Seg, Shape, try_encode, validate_runtime_wire,
+    try_encode, validate_runtime_wire, Align, Cap, Geometry, Join, Node, Paint, Record, Seg, Shape,
+    RUNTIME_MAX_COMPUTED_DASHES, RUNTIME_MAX_SEGMENTS,
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -250,11 +250,16 @@ fn layout_sequence(
     let mut labels = Vec::new();
     let mut cx = vec![0.0f32; n];
     // Apple counts a dashed path after it is cut into dashes, two elements
-    // each, against the record's segments. A label box takes ten and a message
-    // five; the lifelines divide the rest. When 6/4 dashes would take more,
+    // each, against the record's segments. A label box takes ten, a message
+    // five and a message to its own actor four; the lifelines divide the rest. When 6/4 dashes would take more,
     // lengthen them in the same 3:2, leaving room for a partial dash.
     let lifeline = (height - pad) - (pad + actor_h);
-    let taken = 10 * n + 5 * spec.edges.len();
+    let messages: usize = spec
+        .edges
+        .iter()
+        .map(|e| 4 + usize::from(e.from != e.to))
+        .sum();
+    let taken = 10 * n + messages;
     let share =
         (RUNTIME_MAX_SEGMENTS.saturating_sub(taken) / n.max(1)).min(RUNTIME_MAX_COMPUTED_DASHES);
     let stretch = if 2.0 * (lifeline / 10.0).ceil() <= share as f32 {

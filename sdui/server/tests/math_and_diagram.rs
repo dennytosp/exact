@@ -4,16 +4,16 @@
 //! and declarative `<diagram>` (flowchart, sequence, state deterministic auto-layout).
 
 use exact_sdui_server::{
+    compile_tex_to_wire, layout_diagram, lower_math_rules_to_vector, parse_tex_to_math_ast,
     DiagramEdge, DiagramKind, DiagramNode, DiagramSpec, JsonlCompiler, MAX_DIAGRAM_EDGES,
-    MAX_DIAGRAM_NODES, compile_tex_to_wire, layout_diagram, lower_math_rules_to_vector,
-    parse_tex_to_math_ast,
+    MAX_DIAGRAM_NODES,
 };
 use exact_sdui_wire::math_layout::{
-    GlyphMetrics, MathBox, MathTextMeasurer, PositionedTextRun, ProportionalMathMeasurer,
-    decode_math_ast, layout_math,
+    decode_math_ast, layout_math, GlyphMetrics, MathBox, MathTextMeasurer, PositionedTextRun,
+    ProportionalMathMeasurer,
 };
 use exact_vector::record::{
-    Geometry, RUNTIME_MAX_SEGMENTS, Seg, decode_runtime, validate_runtime_wire,
+    decode_runtime, validate_runtime_wire, Geometry, Seg, RUNTIME_MAX_SEGMENTS,
 };
 
 struct ProportionalMeasurer;
@@ -364,13 +364,13 @@ fn every_kind_lays_out_the_edge_ceiling() {
 }
 
 /// Lifelines that fit the record at 6/4 keep those dashes, up to the last
-/// message that fits.
+/// message that fits. A message to its own actor takes one element fewer.
 #[test]
 fn lifelines_that_fit_keep_their_dashes() {
-    let dashes = |edges: usize| {
+    let dashes = |actors: usize, own: usize, edges: usize| {
         let spec = DiagramSpec {
             kind: DiagramKind::Sequence,
-            nodes: (0..4)
+            nodes: (0..actors)
                 .map(|i| DiagramNode {
                     id: format!("n{i}"),
                     label: format!("N{i}"),
@@ -378,8 +378,8 @@ fn lifelines_that_fit_keep_their_dashes() {
                 .collect(),
             edges: (0..edges)
                 .map(|i| DiagramEdge {
-                    from: format!("n{}", i % 4),
-                    to: format!("n{}", (i + 1) % 4),
+                    from: format!("n{}", i % actors),
+                    to: format!("n{}", (i + usize::from(i >= own)) % actors),
                     label: None,
                 })
                 .collect(),
@@ -391,8 +391,19 @@ fn lifelines_that_fit_keep_their_dashes() {
             .find(|d| !d.is_empty())
             .expect("a lifeline is dashed")
     };
-    assert_eq!(dashes(51), [6.0, 4.0]);
-    assert!(dashes(52)[0] > 6.0);
+    for (actors, own, edges) in [(4, 0, 51), (3, 12, 66)] {
+        assert_eq!(
+            dashes(actors, own, edges),
+            [6.0, 4.0],
+            "{actors} {own} {edges}"
+        );
+    }
+    for (actors, own, edges) in [(4, 0, 52), (3, 0, 66)] {
+        assert!(
+            dashes(actors, own, edges)[0] > 6.0,
+            "{actors} {own} {edges}"
+        );
+    }
 }
 
 /// A misspelled edge endpoint is an unknown reference on its own field, with
@@ -472,11 +483,10 @@ fn a_diagram_names_the_field_an_edge_or_node_list_is_wrong_in() {
 #[test]
 fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
     use exact_sdui_host::ffi::{
-        SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_DATA, SDUI_OK,
         exact_sdui_copy_arena_leaf_scene, exact_sdui_host_create, exact_sdui_host_destroy,
-        exact_sdui_mount_x3wd_widget,
+        exact_sdui_mount_x3wd_widget, SDUI_ERR_BUFFER_TOO_SMALL, SDUI_ERR_INVALID_DATA, SDUI_OK,
     };
-    use exact_sdui_host::{SDV1_FLAG_CENTERED, decode_sdv1};
+    use exact_sdui_host::{decode_sdv1, SDV1_FLAG_CENTERED};
 
     let jsonl = r#"
 {"op":"init","id":"stem","title":"Quadratic & Flow"}
@@ -574,12 +584,10 @@ fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
         );
         assert!(diag_texts.contains(&"End"), "missing End: {diag_texts:?}");
         assert!(diag_texts.contains(&"next"), "missing next: {diag_texts:?}");
-        assert!(
-            diag_scene
-                .runs
-                .iter()
-                .all(|r| (r.flags & SDV1_FLAG_CENTERED) != 0)
-        );
+        assert!(diag_scene
+            .runs
+            .iter()
+            .all(|r| (r.flags & SDV1_FLAG_CENTERED) != 0));
 
         // Seeded refusals: non-leaf container node 0 and NaN font_size_pt must fail closed!
         assert_eq!(
