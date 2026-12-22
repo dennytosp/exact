@@ -69,6 +69,9 @@ impl Proxy {
         let mut parts = Geometry::read(collider, w, e, root)?;
         let centre = vec3(body.mass.local_centre);
         let (core_reach, radius) = if root != e {
+            // A compound child moves with its root alone (LLP 1188 D1).
+            let target = w.get::<KinematicTarget>(e).is_some_and(|t| t.active != 0);
+            valid(!target, "compound child motion")?;
             let reach = parts.child_reach(relative, centre);
             parts.attach(relative);
             reach
