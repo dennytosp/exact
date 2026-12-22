@@ -290,13 +290,15 @@ fn a_formula_is_as_deep_as_the_tree_it_builds() {
     let nest =
         |open: &str, close: &str, n: usize| format!("{}a{}", open.repeat(n), close.repeat(n));
     let chain = |n: usize| vec!["a"; n].join(" + ");
-    // Parentheses add no level; a call, a sign and an operator add one each.
+    // Parentheses add no level. Calls, signs and operators add one each.
     for (formula, fits) in [
         (
             "max(0, min(100, round((a - b) / b * 100)))".to_string(),
             true,
         ),
         (nest("(", ")", 24), true),
+        (nest("(", ")", 33), false),
+        (nest("abs((", "))", 16), true),
         (nest("abs(", ")", 16), true),
         (nest("abs(", ")", 17), false),
         (nest("-(", ")", 16), true),
@@ -314,20 +316,28 @@ fn a_formula_is_as_deep_as_the_tree_it_builds() {
         r#"{"op":"node","id":"t","parent":"root","kind":"text","text":"Growth: {growth}"}"#,
     ]));
     assert!(rep.ok, "{:?}", rep.diagnostics);
-    assert_eq!(
-        (rep.degraded_calcs, &rep.preview_texts[..]),
-        (0, &["Growth: 50".to_string()][..])
-    );
-    // Text wraps its parts one level down, and the line that is too deep says so.
+    assert_eq!(rep.degraded_calcs, 0);
+    assert_eq!(rep.preview_texts, ["Growth: 50"]);
+}
+
+#[test]
+fn interpolation_and_formatting_add_one_level() {
     for (terms, fits) in [(16, true), (17, false)] {
-        let text = format!(
-            r#"{{"op":"node","id":"t","parent":"root","kind":"text","text":"Sum: {{{}}}"}}"#,
-            chain(terms)
-        );
-        let rep = exact_sdui_server::dry_run_widget(&widget(&[&text]));
-        assert_eq!(rep.ok, fits, "{terms} terms: {:?}", rep.diagnostics);
-        if !fits {
-            assert_eq!(rep.diagnostics[0].op, "node", "{:?}", rep.diagnostics);
+        let sum = vec!["a"; terms].join(" + ");
+        for (field, attrs) in [
+            ("text", format!(r#""text":"Sum: {{{sum}}}""#)),
+            ("ref", format!(r#""ref":"{sum}","fmt":"USD""#)),
+        ] {
+            let node = format!(r#"{{"op":"node","id":"t","parent":"root","kind":"text",{attrs}}}"#);
+            let rep = exact_sdui_server::dry_run_widget(&widget(&[&node]));
+            assert_eq!(rep.ok, fits, "{attrs}: {:?}", rep.diagnostics);
+            if !fits {
+                let error = &rep.diagnostics[0];
+                assert_eq!(error.line, 4);
+                assert_eq!(error.op, "node");
+                assert_eq!(error.field, field);
+                assert_eq!(error.code, "BUDGET_EXCEEDED");
+            }
         }
     }
 }
@@ -336,7 +346,9 @@ fn a_formula_is_as_deep_as_the_tree_it_builds() {
 fn a_calc_the_widget_graph_refuses_degrades_alone() {
     let long = "x".repeat(exact_sdui_wire::MAX_STRING_BYTES + 1);
     let long = format!(r#"\"{long}\""#);
+    let chain = "a+".repeat(16_384) + "a";
     for expr in [
+        chain.as_str(),
         "round(a, 2)",
         "pow(a)",
         "abs()",
@@ -349,8 +361,8 @@ fn a_calc_the_widget_graph_refuses_degrades_alone() {
             r#"{"op":"node","id":"t","parent":"root","kind":"text","text":"Value: {r}"}"#,
             r#"{"op":"node","id":"t2","parent":"root","kind":"text","text":"Other: {b}"}"#,
         ]));
-        assert!(rep.ok, "{expr}: {:?}", rep.diagnostics);
-        assert_eq!(rep.degraded_calcs, 1, "{expr}");
-        assert_eq!(rep.preview_texts, ["Value: —", "Other: 100"], "{expr}");
+        assert!(rep.ok, "{expr:.48}: {:?}", rep.diagnostics);
+        assert_eq!(rep.degraded_calcs, 1, "{expr:.48}");
+        assert_eq!(rep.preview_texts, ["Value: —", "Other: 100"], "{expr:.48}");
     }
 }
