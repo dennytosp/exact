@@ -25,11 +25,11 @@ use crate::expr_parser::{parse_formula, parse_interp, ParseCtx};
 use crate::math::compile_tex_to_wire;
 use exact_engine_wire::DecodeBudget;
 use exact_sdui_wire::{
-    codec::try_seal_widget_skeleton, decode_x3wd, is_reserved_unrendered_kind_name,
-    node_kind_from_rendered_name, try_encode_frame, AssignOp, CalcDef, CellDef, FormulaExpr, Frame,
-    NodeAction, NodeAttr, NodeKind, Profile, ScalarValue, SeriesDef, StaticTable, StylePresetTable,
-    WidgetCellGraph, WireError, WireNode, MAX_CALCS, MAX_CELLS, MAX_SERIES, MAX_TABLES,
-    MAX_TABLE_ROWS_TOTAL,
+    cells::validate_expr, codec::try_seal_widget_skeleton, decode_x3wd,
+    is_reserved_unrendered_kind_name, node_kind_from_rendered_name, try_encode_frame, AssignOp,
+    CalcDef, CellDef, FormulaExpr, Frame, NodeAction, NodeAttr, NodeKind, Profile, ScalarValue,
+    SeriesDef, StaticTable, StylePresetTable, WidgetCellGraph, WireError, WireNode, MAX_CALCS,
+    MAX_CELLS, MAX_SERIES, MAX_TABLES, MAX_TABLE_ROWS_TOTAL,
 };
 use std::collections::BTreeMap;
 
@@ -417,10 +417,15 @@ impl JsonlCompiler {
                     loop_var: None,
                 };
                 // Fail-soft cell degradation (D4.2): a malformed calc degrades to "—"
-                // instead of aborting the widget stream.
+                // instead of aborting the widget stream, whether the parser or the
+                // widget graph at `done` would refuse it.
+                let valid = |e: &FormulaExpr| {
+                    let calcs = self.calcs.len();
+                    validate_expr(e, self.cells.len(), calcs, &self.tables, false, 0, &mut 0)
+                };
                 let expr = match parse_formula(expr_str, &ctx) {
-                    Ok(e) => e,
-                    Err(_) => {
+                    Ok(e) if valid(&e).is_ok() => e,
+                    _ => {
                         self.degraded_calcs += 1;
                         FormulaExpr::Lit(ScalarValue::Str(String::from("—")))
                     }

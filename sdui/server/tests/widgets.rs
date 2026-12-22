@@ -331,3 +331,26 @@ fn a_formula_is_as_deep_as_the_tree_it_builds() {
         }
     }
 }
+
+#[test]
+fn a_calc_the_widget_graph_refuses_degrades_alone() {
+    let long = "x".repeat(exact_sdui_wire::MAX_STRING_BYTES + 1);
+    let long = format!(r#"\"{long}\""#);
+    for expr in [
+        "round(a, 2)",
+        "pow(a)",
+        "abs()",
+        "clamp(a, 0)",
+        long.as_str(),
+    ] {
+        let calc = format!(r#"{{"op":"calc","id":"r","expr":"{expr}"}}"#);
+        let rep = exact_sdui_server::dry_run_widget(&widget(&[
+            &calc,
+            r#"{"op":"node","id":"t","parent":"root","kind":"text","text":"Value: {r}"}"#,
+            r#"{"op":"node","id":"t2","parent":"root","kind":"text","text":"Other: {b}"}"#,
+        ]));
+        assert!(rep.ok, "{expr}: {:?}", rep.diagnostics);
+        assert_eq!(rep.degraded_calcs, 1, "{expr}");
+        assert_eq!(rep.preview_texts, ["Value: —", "Other: 100"], "{expr}");
+    }
+}
