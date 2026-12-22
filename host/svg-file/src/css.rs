@@ -441,14 +441,17 @@ fn parse_declarations(
 }
 
 /// `value` trimmed and without a final `!important`, which CSS reads in any
-/// case and with space after the `!` (CSS Syntax 3 §5.4.6).
+/// case and with whitespace after the `!` (CSS Syntax 3 §5.4.6). An escaped
+/// `\!` belongs to the identifier before it.
 fn unmarked(value: &str) -> &str {
+    let space = [' ', '\t', '\n', '\r', '\x0c'];
     let value = value.trim();
     let at = value.len().saturating_sub("important".len());
     value
         .get(at..)
         .filter(|word| word.eq_ignore_ascii_case("important"))
-        .and_then(|_| value[..at].trim_end().strip_suffix('!'))
+        .and_then(|_| value[..at].trim_end_matches(space).strip_suffix('!'))
+        .filter(|kept| (kept.len() - kept.trim_end_matches('\\').len()) % 2 == 0)
         .map_or(value, str::trim)
 }
 
@@ -529,6 +532,22 @@ fn block_end(text: &str, nesting: usize) -> Result<Option<usize>, Limit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_css_important_mark_is_removed() {
+        for (value, read) in [
+            ("#00f ! IMPORTANT ", "#00f"),
+            ("#00f !\t\n important", "#00f"),
+            (r"Demo\\!important", r"Demo\\"),
+            // An escaped mark is part of the name, and a no-break space is not CSS whitespace.
+            (r"Demo\!IMPORTANT", r"Demo\!IMPORTANT"),
+            ("#00f !\u{a0}important", "#00f !\u{a0}important"),
+            ("unimportant", "unimportant"),
+            ("é!important", "é"),
+        ] {
+            assert_eq!(unmarked(value), read, "{value:?}");
+        }
+    }
 
     #[test]
     fn an_exports_classes_cascade_by_specificity_then_order() {
