@@ -205,7 +205,8 @@ function wide(name, body) {
   // A component written `none` is missing (CSS Color 4 §4.4): 0 in the pixels, `none` in the text.
   const shown = (t, n) => (t.trim() === "none" ? "none" : jsNumber(n));
   const alphaText = a !== undefined && a.trim() === "none" ? " / none" : alpha < 1 ? ` / ${jsNumber(alpha)}` : "";
-  out.text = `${space ? `color(${space} ` : `${name}(`}${v.map((n, i) => shown(parts[i], n)).join(" ")}${alphaText})`;
+  // `xyz` is another name for `xyz-d65` (CSS Color 4).
+  out.text = `${space ? `color(${space === "xyz" ? "xyz-d65" : space} ` : `${name}(`}${v.map((n, i) => shown(parts[i], n)).join(" ")}${alphaText})`;
   return out;
 }
 // A `display-p3` canvas's colours (LLP 1100 D12a; color/src/lib.rs
