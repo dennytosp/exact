@@ -130,17 +130,14 @@ impl Env {
     }
 }
 
-/// A wide colour as the getters return it: Chrome holds each component in
-/// single precision and writes six significant digits (`font::push_number`).
-/// The kept text has every digit, for the display-p3 bytes.
+/// Round only on readback. Display P3 drawing needs the full precision.
 fn shown(text: &str) -> String {
-    match exact_color::parse(text) {
-        Some(exact_color::Parsed::Wide(mut w)) => {
-            w.alpha = f64::from(w.alpha as f32);
-            w.css_with(|v, out| crate::font::push_number(out, v))
-        }
-        _ => text.to_string(),
-    }
+    let Some(exact_color::Parsed::Wide(mut w)) = exact_color::parse(text) else {
+        return text.to_string();
+    };
+    // Chrome omits alpha if it is opaque before decimal rounding.
+    w.alpha = f64::from(w.alpha as f32);
+    w.css_with(|v, out| crate::font::push_number(out, v))
 }
 
 /// `DOMMatrix`'s 2D members, detached: what `get_transform` returns.
