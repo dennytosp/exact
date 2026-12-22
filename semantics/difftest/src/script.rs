@@ -455,8 +455,17 @@ pub(crate) fn state_holds(
     {
         plain = inner;
     }
+    // Numbers compare as numbers, as the session's `==` does: -0 is 0.
+    let number = crate::property::number;
+    let same = |value: &str| {
+        number(value)
+            .zip(number(plain))
+            .is_some_and(|(a, b)| a == b)
+    };
     match comparison {
-        C::Equal | C::In => values.iter().any(|value| value == got || value == plain),
+        C::Equal | C::In => values
+            .iter()
+            .any(|value| value == got || value == plain || same(value)),
         C::AtLeast | C::AtMost => crate::property::number(plain)
             .zip(
                 values

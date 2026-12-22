@@ -113,7 +113,11 @@ pub(crate) fn expand(script: &mut Scripted, plan: Option<&exact_plan::Plan>) -> 
                     _ => unreachable!("the test parser accepts only scalar clock-until literals"),
                 };
                 let got = crate::state_path::value(&plan, &lines, &path);
-                if got.as_deref() != Some(want.as_str()) {
+                let number = crate::property::number;
+                let met = got.as_deref().is_some_and(|got| {
+                    got == want || number(got).zip(number(&want)).is_some_and(|(a, b)| a == b)
+                });
+                if !met {
                     let got = got.as_deref().unwrap_or("<not printed>");
                     let shown = got
                         .strip_prefix('n')

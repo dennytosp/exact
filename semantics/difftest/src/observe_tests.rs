@@ -955,3 +955,25 @@ test "values":
         assert_eq!(crate::expectations(&test).is_ok(), passes, "{expect}");
     }
 }
+
+/// The session reads `rows.length` as the list's count and compares numbers
+/// as numbers, so -0 is 0 (LLP 1172.025.000). The differential runner reads
+/// the same, in an expectation and in a clock wait, and still fails a wrong
+/// count or number.
+#[test]
+fn state_expectations_count_lists_and_compare_numbers_as_the_session_does() {
+    const APP: &str = "component App\n  state rows = [1, 2]\n  state z = 0\n  action flip\n    z = -z\n  view\n    button \"flip\" testId=\"flip\" press=flip\n";
+    let holds = format!(
+        "{APP}\ntest \"length\"\n  expect state rows.length == 2\n  expect state rows.length in 2 3\n  expect state rows.length >= 1\ntest \"negative zero\"\n  tap \"flip\"\n  expect state z == 0\n  expect state z in 0 1\n  expect state z == -0\ntest \"wait for a count\"\n  clock until state rows.length == 2 within 100\n  tap \"flip\"\n  clock until state z == 0 within 100\n  expect state rows.0 == 1\n"
+    );
+    for s in script::scripted("holds", &holds, None).unwrap() {
+        assert_eq!(s.delivery.stopped, None, "{}", s.case.name);
+        assert_eq!(crate::expectations(&s), Ok(()), "{}", s.case.name);
+    }
+    let fails = format!(
+        "{APP}\ntest \"count\"\n  expect state rows.length == 3\ntest \"zero\"\n  tap \"flip\"\n  expect state z == 1\ntest \"past the count\"\n  expect state rows.length.0 == 2\n"
+    );
+    for s in script::scripted("fails", &fails, None).unwrap() {
+        assert!(crate::expectations(&s).is_err(), "{}", s.case.name);
+    }
+}
