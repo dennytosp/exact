@@ -103,6 +103,14 @@ fn decoder_handles_trailing_escape_split_csi_and_ss3() {
     let pasted = dec.feed(b"\x1b[200~hi\x1b\x1b\x1b\rbye\x1b[201~");
     assert_eq!(pasted, vec![TermInput::Paste("hi\nbye".into())]);
 
+    assert_eq!(
+        dec.feed(b"\x1b[200~hi\x1b\t\x1b[201~\x1b\t"),
+        [
+            TermInput::Paste("hi\t".into()),
+            TermInput::Key(Key::Chord("Alt+Tab".into())),
+        ]
+    );
+
     // Unterminated huge paste is capped at MAX_PASTE_BYTES.
     let mut dec2 = Decoder::new();
     let mut huge = Vec::from(&b"\x1b[200~"[..]);
@@ -204,12 +212,13 @@ fn legacy_alt_with_backspace_or_a_control_key_is_one_chord() {
         (&b"\x1b\x7f"[..], "Alt+Backspace"),
         (b"\x1b\x08", "Alt+Backspace"),
         (b"\x1b\t", "Alt+Tab"),
+        (b"\x1b\r", "Alt+Enter"),
+        (b"\x1b\n", "Alt+Enter"),
         (b"\x1b\x01", "Control+Alt+a"),
         (b"\x1b\x18", "Control+Alt+x"),
         (b"\x1b\x1a", "Control+Alt+z"),
         (b"\x1b\x1c", "Control+Alt+\\"),
     ] {
-        // The key after it is itself, not Alt+key.
         let mut typed = bytes.to_vec();
         typed.push(b'c');
         assert_eq!(
@@ -220,7 +229,6 @@ fn legacy_alt_with_backspace_or_a_control_key_is_one_chord() {
     }
     // A control byte with no key of its own still ends the Alt.
     assert_eq!(decoder.feed(b"\x1b\x00c"), [TermInput::Key(Key::Char('c'))]);
-    // Split across reads: the held ESC and the byte that follows it.
     assert_eq!(decoder.feed(b"x\x1b"), [TermInput::Key(Key::Char('x'))]);
     assert_eq!(
         decoder.feed(b"\x7fd"),
@@ -242,41 +250,70 @@ fn legacy_alt_with_p_x_caret_or_underscore_is_a_chord() {
             "Alt+{ch}"
         );
     }
-    // Split across reads: the held ESC and the letter that follows it.
-    assert!(decoder.feed(b"\x1b").is_empty());
-    assert_eq!(
-        decoder.feed(b"Pc"),
-        [
-            TermInput::Key(Key::Chord("Alt+P".into())),
-            TermInput::Key(Key::Char('c')),
-        ]
-    );
+    for start in ["", "\x1b[1;5", "\x1bO", "\x1b]11;"] {
+        // A new ESC also cancels an unfinished sequence.
+        assert!(decoder.feed(format!("{start}\x1b").as_bytes()).is_empty());
+        assert_eq!(
+            decoder.feed(b"Pc"),
+            [
+                TermInput::Key(Key::Chord("Alt+P".into())),
+                TermInput::Key(Key::Char('c')),
+            ],
+            "{start:?}"
+        );
+    }
 }
 
 #[test]
 fn legacy_alt_with_a_non_ascii_key_is_one_chord() {
     let mut decoder = Decoder::new();
-    for ch in ['é', 'É', 'ß', '中'] {
-        assert_eq!(
-            decoder.feed(format!("\x1b{ch}c").as_bytes()),
-            [
-                TermInput::Key(Key::Chord(format!("Alt+{ch}"))),
-                TermInput::Key(Key::Char('c')),
-            ],
-            "Alt+{ch}"
-        );
-    }
-    // Split across reads, as the kitty protocol spells the same key.
-    assert!(decoder.feed(b"\x1b").is_empty());
-    assert_eq!(
-        decoder.feed("éc".as_bytes()),
-        [
-            TermInput::Key(Key::Chord("Alt+é".into())),
+    for ch in ['é', 'É', 'ß', '中', '𝄞'] {
+        let input = format!("\x1b{ch}c");
+        let expected = [
+            TermInput::Key(Key::Chord(format!("Alt+{ch}"))),
             TermInput::Key(Key::Char('c')),
-        ]
-    );
+        ];
+        for split in 0..input.len() {
+            let (first, rest) = input.as_bytes().split_at(split);
+            let mut keys = decoder.feed(first);
+            assert_eq!(
+                decoder.is_in_interaction(),
+                (1..=ch.len_utf8()).contains(&split)
+            );
+            keys.extend(decoder.feed(rest));
+            assert!(!decoder.is_in_interaction());
+            assert_eq!(keys, expected, "Alt+{ch} split at byte {split}");
+        }
+    }
     assert_eq!(
         decoder.feed(b"\x1b[233;3u"),
         [TermInput::Key(Key::Chord("Alt+é".into()))]
     );
+}
+
+#[test]
+fn legacy_alt_with_space_or_punctuation_leaves_the_next_key_unmodified() {
+    for (ch, chord) in [(' ', "Alt+Space"), ('!', "Alt+!"), ('/', "Alt+/")] {
+        assert_eq!(
+            Decoder::new().feed(format!("\x1b{ch}c").as_bytes()),
+            [
+                TermInput::Key(Key::Chord(chord.into())),
+                TermInput::Key(Key::Char('c')),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_late_background_reply_ends_before_the_next_alt_chord() {
+    for end in ["\x07", "\x1b\\"] {
+        let input = format!("\x1b]11;rgb:0000/0000/0000{end}\x1b\\c");
+        assert_eq!(
+            Decoder::new().feed(input.as_bytes()),
+            [
+                TermInput::Key(Key::Chord("Alt+\\".into())),
+                TermInput::Key(Key::Char('c')),
+            ]
+        );
+    }
 }
