@@ -370,3 +370,88 @@ fn wgpu_end_to_end_rgba8_id_readback_roundtrip() {
         Owner::Entity(e)
     );
 }
+
+/// LLP 1183.023 I3 and I4: the audit gathers every `Seen` record of an owner
+/// into exact pixel counts, so a pixel two records cover counts once, for the
+/// owner and for what hides it, as `coverage` counts it.
+#[test]
+fn audit_visibility_counts_a_pixel_two_records_cover_once() {
+    let mut sim = Sim::new::<AuditGame>((), 1, Identity::default()).unwrap();
+    let mut view = View::new(
+        ViewId(0),
+        Size {
+            width: 8.0,
+            height: 8.0,
+        },
+        1.0,
+    );
+    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+    renderer.add(Sprites::without_atlas().shapes());
+    renderer.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
+    let mut report = renderer.report(&sim, &view, 1.0);
+    let at = report
+        .seen
+        .iter()
+        .position(|s| matches!(s.owner, Owner::Entity(_)))
+        .expect("an entity seen in the report");
+    let Owner::Entity(hero) = report.seen[at].owner else {
+        unreachable!()
+    };
+    // Two records of the hero, [2, 6) and [4, 8) wide, share columns 4 and 5.
+    let mut second = report.seen[at].clone();
+    report.seen[at].placed.rect = [2.0, 2.0, 6.0, 6.0];
+    second.placed.rect = [4.0, 2.0, 8.0, 6.0];
+    report.seen.push(second);
+
+    let wall = entity(99);
+    let mut table = ProducerIdTable::new();
+    table.reserve_producer("sprites", 10, 50).unwrap();
+    let hero_id = table
+        .register("sprites", Owner::Entity(hero), true)
+        .unwrap();
+    let wall_id = table
+        .register("sprites", Owner::Entity(wall), true)
+        .unwrap();
+    let audit = |hidden: &dyn Fn(usize, usize) -> bool| {
+        let mut rgba = vec![0u8; 8 * 8 * 4];
+        for y in 2..6 {
+            for x in 2..8 {
+                let id = if hidden(x, y) { wall_id } else { hero_id };
+                let off = (y * 8 + x) * 4;
+                rgba[off..off + 4].copy_from_slice(&encode_id(id).unwrap());
+            }
+        }
+        let buf = IdBuffer::from_rgba8(8, 8, rgba).unwrap();
+        let covered = buf.coverage(&table).unwrap();
+        let visible = audit_visibility(&report, &buf, &table, OwnerRef::Entity(hero));
+        (covered, visible.unwrap())
+    };
+    // The wall hides one pixel the two records share.
+    let (covered, visible) = audit(&|x, y| (x, y) == (5, 3));
+    let hero_pixels = covered
+        .iter()
+        .find(|(owner, _)| *owner == Owner::Entity(hero))
+        .map(|(_, c)| c.visible_pixels);
+    assert_eq!(hero_pixels, Some(23));
+    let ExactVisibility::Visible {
+        visible_pixels,
+        total_pixels,
+        bounds,
+        ..
+    } = visible
+    else {
+        panic!("{visible:?}");
+    };
+    assert_eq!(
+        (visible_pixels, total_pixels, bounds),
+        (23, 64, [2, 2, 8, 6])
+    );
+    // The wall hides them all: it hides 24 pixels, not the 32 of both records.
+    let (_, hidden) = audit(&|_, _| true);
+    assert_eq!(
+        hidden,
+        ExactVisibility::OccludedBy {
+            occluders: vec![(Owner::Entity(wall), 24)],
+        }
+    );
+}

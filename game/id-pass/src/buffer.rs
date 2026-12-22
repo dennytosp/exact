@@ -301,7 +301,9 @@ pub fn audit_visibility(
     let mut any_non_zero_extent = false;
     let mut any_on_screen = false;
     let mut visible_pixels = 0u64;
-    let mut bounds = [w, h, 0, 0];
+    // Records of one owner may overlap, and each pixel counts once (LLP
+    // 1183.023 I3): `once` holds a pixel until it is counted.
+    let (mut bounds, mut once) = ([w, h, 0, 0], vec![true; total_pixels as usize]);
     let mut occluders: OrderedMap<Owner, u64> = OrderedMap::new();
 
     for rec in &seen_records {
@@ -318,7 +320,7 @@ pub fn audit_visibility(
         let (x0, x1) = pixel_range(l, r, w);
         let (y0, y1) = pixel_range(t, b, h);
         for py in y0..y1 {
-            for px in x0..x1 {
+            for px in (x0..x1).filter(|&px| std::mem::take(&mut once[(py * w + px) as usize])) {
                 if let Some(hit) = id_buffer.pick(px, py, table)? {
                     if target.matches(&hit.owner) {
                         visible_pixels += 1;
