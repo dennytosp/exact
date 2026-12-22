@@ -775,7 +775,9 @@ fn a_scaled_collider_no_root_owns_does_not_stop_the_step() {
                 &[sphere(0.5)],
             )
             .unwrap();
+            let top = w.spawn(Transform(Pose::IDENTITY));
             let parent = w.spawn(Transform(parent));
+            w.set_parent(parent, Some(top)).unwrap();
             let part = w.spawn((Transform(child), collider()));
             w.set_parent(part, Some(parent)).unwrap();
             part
