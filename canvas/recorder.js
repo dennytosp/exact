@@ -203,10 +203,13 @@ function wide(name, body) {
   const out = [...lin.map((x) => channel(fromLinear(x) * 255)), Math.round(alpha * 255) / 255];
   out.lin = lin;
   // A component written `none` is missing (CSS Color 4 §4.4): 0 in the pixels, `none` in the text.
-  const shown = (t, n) => (t.trim() === "none" ? "none" : jsNumber(n));
-  const alphaText = a !== undefined && a.trim() === "none" ? " / none" : alpha < 1 ? ` / ${jsNumber(alpha)}` : "";
   // `xyz` is another name for `xyz-d65` (CSS Color 4).
-  out.text = `${space ? `color(${space === "xyz" ? "xyz-d65" : space} ` : `${name}(`}${v.map((n, i) => shown(parts[i], n)).join(" ")}${alphaText})`;
+  const write = (number, opaque) => `${space ? `color(${space === "xyz" ? "xyz-d65" : space} ` : `${name}(`}${v.map((n, i) => (parts[i].trim() === "none" ? "none" : number(n))).join(" ")}${
+    a !== undefined && a.trim() === "none" ? " / none" : opaque ? "" : ` / ${number(alpha)}`})`;
+  // `text` keeps every digit, for the display-p3 bytes. The getters return `shown`:
+  // Chrome holds each component in single precision and writes six significant digits.
+  out.text = write(jsNumber, alpha >= 1);
+  out.shown = write(writtenNumber, single(alpha) >= 1);
   return out;
 }
 // A `display-p3` canvas's colours (LLP 1100 D12a; color/src/lib.rs
@@ -1141,7 +1144,7 @@ export class Recorder {
     const p = fill ? this._.state.fill : this._.state.stroke;
     if (p.gradient !== undefined) return new CanvasGradient(this._, p.gradient);
     if (p.pattern !== undefined) return new CanvasPattern(this._, p.pattern);
-    return p.text ?? serializeColor(p.color);
+    return p.color.shown ?? serializeColor(p.color);
   }
   get fillStyle() { return this._style(true); }
   set fillStyle(v) { this._setStyle(true, v); }
@@ -1173,7 +1176,7 @@ export class Recorder {
     if (k >= 0 && g.state.composite !== k) { g.state.composite = k; g.op(OP.Composite, [k]); }
   }
   // Shadows
-  get shadowColor() { const s = this._.state.shadow; return s.text ?? serializeColor(s.color); }
+  get shadowColor() { const s = this._.state.shadow; return s.color.shown ?? serializeColor(s.color); }
   set shadowColor(v) {
     const g = this._, c = g.color(v);
     if (!c) return;

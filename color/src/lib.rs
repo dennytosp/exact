@@ -396,6 +396,11 @@ impl Wide {
     /// CSS's serialisation: `oklch(0.7 0.1 200 / 0.5)`, a missing
     /// component as `none`.
     pub fn css(&self) -> String {
+        self.css_with(exact_num::push_js)
+    }
+
+    /// [`css`](Self::css), each number written by `number`.
+    pub fn css_with(&self, number: impl Fn(f64, &mut String)) -> String {
         let mut text = String::with_capacity(48);
         if self.space.is_function() {
             text.push_str(self.space.name());
@@ -413,7 +418,7 @@ impl Wide {
             if self.missing[i] {
                 text.push_str("none");
             } else {
-                exact_num::push_js(self.c[i], &mut text);
+                number(self.c[i], &mut text);
                 if pct_tail && i > 0 {
                     text.push('%');
                 }
@@ -424,7 +429,7 @@ impl Wide {
             if self.missing[3] {
                 text.push_str("none");
             } else {
-                exact_num::push_js(self.alpha, &mut text);
+                number(self.alpha, &mut text);
             }
         }
         text.push(')');
