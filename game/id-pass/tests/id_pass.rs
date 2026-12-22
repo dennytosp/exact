@@ -8,7 +8,7 @@ use exact_game_id_pass::{
     audit_visibility, build_id_readback_frame, decode_id, encode_id, ExactVisibility, IdBuffer,
     IdError, IdTargetSpec, OwnerRef, ProducerIdTable, MAX_OBJECT_ID,
 };
-use exact_game_render_core::Renderer;
+use exact_game_render_core::{LookReport, Renderer};
 use exact_gpu_device::{
     ByteRange, Capabilities, Command, Device, Format, Handle, Rect, ReplyBody, SubmissionId,
 };
@@ -150,8 +150,7 @@ fn id_encoding_picking_and_coverage() {
     assert_eq!(cov[0].1.bounds, [0, 0, 2, 2]);
 }
 
-#[test]
-fn audit_visibility_exact_occlusion_and_multi_record() {
+fn audit_report() -> (LookReport, Entity) {
     let mut sim = Sim::new::<AuditGame>((), 1, Identity::default()).unwrap();
     let mut view = View::new(
         ViewId(0),
@@ -180,6 +179,12 @@ fn audit_visibility_exact_occlusion_and_multi_record() {
             _ => None,
         })
         .expect("hero entity seen in report");
+    (report, hero)
+}
+
+#[test]
+fn audit_visibility_exact_occlusion_and_multi_record() {
+    let (report, hero) = audit_report();
     let (inst_scope, inst_key, inst_owner) = report
         .seen
         .iter()
@@ -371,37 +376,19 @@ fn wgpu_end_to_end_rgba8_id_readback_roundtrip() {
     );
 }
 
-/// LLP 1183.023 I3 and I4: the audit gathers every `Seen` record of an owner
-/// into exact pixel counts, so a pixel two records cover counts once, for the
-/// owner and for what hides it, as `coverage` counts it.
 #[test]
-fn audit_visibility_counts_a_pixel_two_records_cover_once() {
-    let mut sim = Sim::new::<AuditGame>((), 1, Identity::default()).unwrap();
-    let mut view = View::new(
-        ViewId(0),
-        Size {
-            width: 8.0,
-            height: 8.0,
-        },
-        1.0,
-    );
-    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
-    renderer.add(Sprites::without_atlas().shapes());
-    renderer.advance(&mut sim, &mut [&mut view], 1, &Settings::default());
-    let mut report = renderer.report(&sim, &view, 1.0);
-    let at = report
+fn seeded_audit_visibility_counts_overlapping_pixels_once() {
+    let (mut report, hero) = audit_report();
+    let first = report
         .seen
-        .iter()
-        .position(|s| matches!(s.owner, Owner::Entity(_)))
-        .expect("an entity seen in the report");
-    let Owner::Entity(hero) = report.seen[at].owner else {
-        unreachable!()
-    };
-    // Two records of the hero, [2, 6) and [4, 8) wide, share columns 4 and 5.
-    let mut second = report.seen[at].clone();
-    report.seen[at].placed.rect = [2.0, 2.0, 6.0, 6.0];
-    second.placed.rect = [4.0, 2.0, 8.0, 6.0];
-    report.seen.push(second);
+        .iter_mut()
+        .find(|s| s.owner == Owner::Entity(hero))
+        .unwrap();
+    // The right record comes first in draw order. Columns 4 and 5 belong to both.
+    first.placed.rect = [4.0, 2.0, 8.0, 6.0];
+    let mut part = first.clone();
+    part.placed.rect = [2.0, 2.0, 6.0, 6.0];
+    report.seen.push(part.clone());
 
     let wall = entity(99);
     let mut table = ProducerIdTable::new();
@@ -412,46 +399,53 @@ fn audit_visibility_counts_a_pixel_two_records_cover_once() {
     let wall_id = table
         .register("sprites", Owner::Entity(wall), true)
         .unwrap();
-    let audit = |hidden: &dyn Fn(usize, usize) -> bool| {
-        let mut rgba = vec![0u8; 8 * 8 * 4];
-        for y in 2..6 {
-            for x in 2..8 {
-                let id = if hidden(x, y) { wall_id } else { hero_id };
-                let off = (y * 8 + x) * 4;
-                rgba[off..off + 4].copy_from_slice(&encode_id(id).unwrap());
-            }
-        }
-        let buf = IdBuffer::from_rgba8(8, 8, rgba).unwrap();
-        let covered = buf.coverage(&table).unwrap();
-        let visible = audit_visibility(&report, &buf, &table, OwnerRef::Entity(hero));
-        (covered, visible.unwrap())
+    let audit = |report: &LookReport, buf: &IdBuffer| {
+        audit_visibility(report, buf, &table, OwnerRef::Entity(hero)).unwrap()
     };
-    // The wall hides one pixel the two records share.
-    let (covered, visible) = audit(&|x, y| (x, y) == (5, 3));
+
+    // The wall hides one shared pixel and fills the space outside the records.
+    let wall_px = encode_id(wall_id).unwrap();
+    let hero_px = encode_id(hero_id).unwrap();
+    let mut pixels = [wall_px; 64];
+    for y in 2..6 {
+        pixels[y * 8 + 2..y * 8 + 8].fill(hero_px);
+    }
+    pixels[3 * 8 + 5] = wall_px;
+    let buf = IdBuffer::from_rgba8(8, 8, pixels.as_flattened().to_vec()).unwrap();
+    let covered = buf.coverage(&table).unwrap();
     let hero_pixels = covered
         .iter()
         .find(|(owner, _)| *owner == Owner::Entity(hero))
         .map(|(_, c)| c.visible_pixels);
     assert_eq!(hero_pixels, Some(23));
-    let ExactVisibility::Visible {
-        visible_pixels,
-        total_pixels,
-        bounds,
-        ..
-    } = visible
-    else {
-        panic!("{visible:?}");
-    };
     assert_eq!(
-        (visible_pixels, total_pixels, bounds),
-        (23, 64, [2, 2, 8, 6])
+        audit(&report, &buf),
+        ExactVisibility::Visible {
+            visible_pixels: 23,
+            total_pixels: 64,
+            bounds: [2, 2, 8, 6],
+            has_translucent_parts: false,
+        }
     );
-    // The wall hides them all: it hides 24 pixels, not the 32 of both records.
-    let (_, hidden) = audit(&|_, _| true);
+
+    let hidden = IdBuffer::from_rgba8(8, 8, wall_px.repeat(64)).unwrap();
     assert_eq!(
-        hidden,
+        audit(&report, &hidden),
         ExactVisibility::OccludedBy {
             occluders: vec![(Owner::Entity(wall), 24)],
+        }
+    );
+
+    // A nested record adds nothing. The clipped strip adds three pixels
+    // in column 0, leaving a gap in column 1.
+    part.placed.rect = [3.0, 3.0, 4.0, 4.0];
+    report.seen.push(part.clone());
+    part.placed.rect = [-1.0, 0.5, 1.5, 3.5];
+    report.seen.push(part);
+    assert_eq!(
+        audit(&report, &hidden),
+        ExactVisibility::OccludedBy {
+            occluders: vec![(Owner::Entity(wall), 27)],
         }
     );
 }
