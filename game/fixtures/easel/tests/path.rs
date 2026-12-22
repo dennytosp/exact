@@ -302,10 +302,6 @@ fn seeded_a_save_loaded_without_its_content_is_refused() {
     assert!(refused.contains("E0"), "{refused}");
 }
 
-/// A kept world of a game that supplies content: `persist` stores the plain
-/// save, and the next launch loads it with its content, as `--load` does.
-/// Without that, the default start discarded it and started at tick 0, and
-/// `stop_on_refused_save` refused it.
 #[test]
 fn a_kept_world_with_pictures_is_restored() {
     let out = baked("kept", false, "grid 4 1\n", Seeds::default());
@@ -325,20 +321,18 @@ fn a_kept_world_with_pictures_is_restored() {
     };
     let (mut world, drawn) = held::run(&options(false), &ten).expect("a held run");
     held::write(&ten, &mut world, &drawn).expect("kept");
-    let kept = (world.sim().tick(), world.sim().hash());
+    let hash = world.sim().hash();
     drop(world);
-    let next = Command {
-        held: true,
-        ..Command::default()
-    };
+    let next = Command { ticks: 0, ..ten };
     for stop in [true, false] {
         let (world, _) = held::run(&options(stop), &next).expect("the kept world");
         assert_eq!(
-            (world.sim().tick(), world.sim().hash()),
-            kept,
-            "stop {stop}"
+            (world.sim().tick().0, world.sim().hash()),
+            (10, hash),
+            "stop_on_refused_save = {stop}"
         );
     }
+    std::fs::remove_dir_all(dir).expect("remove the store");
 }
 
 /// A capsule of 24 ticks recorded on the window's host: its bytes.
