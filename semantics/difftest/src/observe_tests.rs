@@ -22,14 +22,20 @@ fn missing_and_invalid_state_paths_never_match_none() {
     let s = script::scripted("paths", source, None).unwrap().remove(0);
     let plan = compile(&s.case).unwrap();
     let (lines, _) = observe::run(plan.clone(), Oracle::for_case(&plan, &s.case), &[]);
-    assert_eq!(
-        crate::state_path::value(&plan, &lines, "gateway.matrix.0.1"),
-        Some(observe::number(2.0).as_str())
-    );
-    assert_eq!(
-        crate::state_path::value(&plan, &lines, "gateway.rows.1.absent"),
-        Some(observe::number(9.0).as_str())
-    );
+    for (path, number) in [
+        ("gateway.matrix.0.1", 2.0),
+        ("gateway.rows.1.absent", 9.0),
+        // A final `length` on a list is its count (LLP 1172.025.000).
+        ("gateway.rows.length", 2.0),
+        ("gateway.matrix.1.length", 1.0),
+        ("held.rows.length", 2.0),
+    ] {
+        assert_eq!(
+            crate::state_path::value(&plan, &lines, path).as_deref(),
+            Some(observe::number(number).as_str()),
+            "{path}"
+        );
+    }
     assert!(crate::state_path::value(&plan, &lines, "remote.state").is_some());
     for path in [
         "unknown",
@@ -40,7 +46,8 @@ fn missing_and_invalid_state_paths_never_match_none() {
         "gateway.rows.-1",
         "gateway.rows.+0",
         "gateway.rows.01",
-        "gateway.rows.length",
+        "gateway.rows.length.count",
+        "gateway.phase.note.length",
         "gateway.matrix.0.9",
         "gateway.phase.state.field",
         "gateway.phase.absent.field",
@@ -117,7 +124,7 @@ fn state_paths_match_on_runner_and_lean_observations() {
             crate::expectations_on(s, &plan, &lines).unwrap();
             let last = crate::chunks(&lines).last().copied().unwrap();
             assert_eq!(
-                crate::state_path::value(&plan, last, "held.phase.state"),
+                crate::state_path::value(&plan, last, "held.phase.state").as_deref(),
                 Some(
                     observe::quote(if s.delivery.until_met == 0 {
                         "idle"

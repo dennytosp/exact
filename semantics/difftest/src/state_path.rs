@@ -1,22 +1,25 @@
 //! Resolve named paths in the positional values both evaluators print (LLP 1151 D1).
 
 use exact_plan::{Plan, TypeKind};
+use std::borrow::Cow;
 
 const MAX_DEPTH: usize = exact_plan::bytecode::MAX_VALUE_DEPTH as usize;
 
 /// Missing roots, fields and indices, and paths through scalars or `none`, have no value.
-pub(crate) fn value<'a>(plan: &Plan, step: &'a [String], path: &str) -> Option<&'a str> {
+pub(crate) fn value<'a>(plan: &Plan, step: &'a [String], path: &str) -> Option<Cow<'a, str>> {
     resolve(plan, step, path, false)
 }
 
 /// An explicit some(...) assertion needs the terminal wrapper. A path through
-/// an optional parent still follows the value it contains.
+/// an optional parent still follows the value it contains. A final `length`
+/// on a list reads its count as a number, as the session reads Contract's
+/// `list.length` (LLP 1172.025.000).
 pub(crate) fn resolve<'a>(
     plan: &Plan,
     step: &'a [String],
     path: &str,
     keep_option: bool,
-) -> Option<&'a str> {
+) -> Option<Cow<'a, str>> {
     let mut parts = path.split('.').peekable();
     let name = parts.next()?;
     let (kind, mut ty) = plan
@@ -41,7 +44,7 @@ pub(crate) fn resolve<'a>(
     let mut depth = 0;
     loop {
         if keep_option && parts.peek().is_none() {
-            return Some(text);
+            return Some(Cow::Borrowed(text));
         }
         while plan.type_(ty).kind == TypeKind::Option {
             depth += 1;
@@ -49,13 +52,13 @@ pub(crate) fn resolve<'a>(
                 return None;
             }
             if text == "none" {
-                return parts.next().is_none().then_some(text);
+                return parts.next().is_none().then_some(Cow::Borrowed(text));
             }
             text = text.strip_prefix("some(")?.strip_suffix(')')?;
             ty = plan.type_(ty).elem?;
         }
         let Some(part) = parts.next() else {
-            return Some(text);
+            return Some(Cow::Borrowed(text));
         };
         if part.is_empty() {
             return None;
@@ -75,6 +78,10 @@ pub(crate) fn resolve<'a>(
                     .find(|(_, f)| plan.str(f.name) == part)?;
                 (index, field.ty, '{', '}')
             }
+            TypeKind::List if part == "length" => {
+                let count = crate::observe::number(count(text)? as f64);
+                return parts.next().is_none().then_some(Cow::Owned(count));
+            }
             TypeKind::List => {
                 let index = part.parse::<usize>().ok()?;
                 if index.to_string() != part {
@@ -87,6 +94,20 @@ pub(crate) fn resolve<'a>(
         text = item(text, index, open, close)?;
         ty = child;
     }
+}
+
+/// How many items a printed list holds, in one pass.
+fn count(text: &str) -> Option<usize> {
+    let mut rest = text.strip_prefix('[')?.strip_suffix(']')?;
+    let mut items = 0;
+    while !rest.is_empty() {
+        rest = rest.get(value_len(rest, 0)?..)?;
+        items += 1;
+        if !rest.is_empty() {
+            rest = rest.strip_prefix(',')?;
+        }
+    }
+    Some(items)
 }
 
 fn item(text: &str, index: usize, open: char, close: char) -> Option<&str> {
