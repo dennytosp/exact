@@ -33,7 +33,8 @@ apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue
 
 Windows checks the whole plan before opening a window, including
 hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
-from a packaged link. Other transfers and drop handlers are unavailable.
+from a packaged link. The [Notes editor](#drop-text-into-a-note)
+can accept plain text. Windows plans cannot declare drop handlers.
 
 ## Name a display window
 
@@ -308,9 +309,13 @@ you change modes or select a different track. Next and Previous
 still work. A playback error stops even in repeat mode. Choose
 another track or press Play to retry.
 
-To move a track, click or Tab to **Ctrl + ↑ ↓** beside its title.
-Press Ctrl+Up or Ctrl+Down once per position. The focus follows
-the track. You can even move the playing track without restarting it.
+Choose **Move** beside a track. **First** and **Last** send it to
+either end of the queue. **Up** and **Down** move it one place.
+Choose **Done** or press Escape to hide the controls. Each move
+takes effect immediately.
+
+You can also Tab to **Move** and press Ctrl+Up or Ctrl+Down.
+Focus follows the track. Moving it keeps playback at the same time.
 To put another track immediately after it, choose **Play next**.
 Previous, Next and automatic playback follow the new order.
 **Restore** returns to the opening order and keeps the current
@@ -1669,7 +1674,7 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features format-bar,note-search --bin exact-notes
+cargo build --release -p exact-windows-form --features format-bar,note-search,field-drop --bin exact-notes
 .\target\release\exact-notes.exe
 ```
 
@@ -1683,6 +1688,20 @@ Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+
+### Drop text into a note
+
+In Files, preview a small text file. Hold the left mouse button on
+**Drag text** and drag into the body of a note. Release when the
+insertion bar appears where you want the text. A copy leaves the
+original file and the clipboard alone. It leaves selected text intact.
+Press Ctrl+Z to undo the insertion and restore your selection.
+
+The optional `field-drop` feature accepts plain text from programs
+that offer a Unicode copy. The limit is 64 KiB of UTF-8 after line
+endings become LF. Scroll to the destination before dragging. Close
+Find, Replace or the outline first. If the bar disappears, aim again.
+You can also copy the text and press Ctrl+V.
 
 ### Search several notes
 
