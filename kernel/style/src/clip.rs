@@ -30,7 +30,7 @@ impl ClipPath {
     /// [`Self::parse`]'s grammar.
     pub(crate) fn grammar(css: &str) -> Option<Self> {
         let css = css.trim();
-        if css == "none" {
+        if css.eq_ignore_ascii_case("none") {
             return Some(Self::default());
         }
         if css.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
@@ -38,7 +38,11 @@ impl ClipPath {
                 return Some(Self(Clip::Url(id)));
             }
         }
-        let Some(inner) = css.strip_prefix("path(") else {
+        // CSS reads a function's name in any ASCII case (CSS Syntax 3 §4.3.4).
+        let path = css
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("path("));
+        let Some(inner) = css.get(5..).filter(|_| path) else {
             return CssShape::parse(css).map(|shape| match shape.geometry {
                 BasicShape::None => Self::default(),
                 _ => Self(Clip::Shape(Box::new(shape))),
@@ -46,9 +50,12 @@ impl ClipPath {
         };
         let inner = inner.strip_suffix(')')?.trim();
         let (rule, inner) = match inner.split_once(',') {
-            Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => {
-                (FillRule::from_name(rule.trim())?, rest.trim())
-            }
+            // The fill rule is a keyword, in any case; the path data keeps its
+            // case (`m` and `M` differ).
+            Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => (
+                FillRule::from_name(&rule.trim().to_ascii_lowercase())?,
+                rest.trim(),
+            ),
             _ => (FillRule::Nonzero, inner),
         };
         let quote = inner.chars().next()?;
@@ -217,5 +224,34 @@ mod tests {
         ] {
             assert!(ClipPath::parse(bad).is_none(), "{bad}");
         }
+    }
+
+    /// CSS keywords and function names are ASCII case-insensitive; the
+    /// quoted path data is not, since `m` and `M` are different commands.
+    #[test]
+    fn none_path_and_fill_rule_are_case_insensitive_but_path_data_is_not() {
+        assert_eq!(ClipPath::grammar("None"), ClipPath::grammar("none"));
+        assert_eq!(ClipPath::grammar("NONE"), Some(ClipPath::default()));
+        let lower = ClipPath::grammar("path('M0 0 L10 0 L0 10 Z')");
+        assert!(lower.is_some());
+        assert_eq!(ClipPath::grammar("PATH('M0 0 L10 0 L0 10 Z')"), lower);
+        assert_eq!(ClipPath::grammar("Path('M0 0 L10 0 L0 10 Z')"), lower);
+        assert_eq!(
+            ClipPath::grammar("PATH(EvenOdd, 'M0 0 L10 0 L0 10 Z')"),
+            ClipPath::grammar("path(evenodd, 'M0 0 L10 0 L0 10 Z')")
+        );
+        assert!(ClipPath::grammar("path(EVENODD, 'M0 0 L10 0 L0 10 Z')").is_some());
+        let relative = ClipPath::grammar("PATH('m5 5 l10 0 l0 10 z')").unwrap();
+        assert_eq!(
+            relative,
+            ClipPath::grammar("path('m5 5 l10 0 l0 10 z')").unwrap()
+        );
+        assert_ne!(
+            Some(relative),
+            ClipPath::grammar("path('M5 5 L10 0 L0 10 Z')")
+        );
+        assert!(ClipPath::grammar("PATH('m5 5 l10 0 l0 10 z'").is_none());
+        assert!(ClipPath::grammar("PAT('M0 0 L1 1')").is_none());
+        assert!(ClipPath::grammar("PATH ('M0 0 L1 1')").is_none());
     }
 }
