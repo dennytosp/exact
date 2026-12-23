@@ -837,7 +837,7 @@ impl IntlCatalogue {
             return Ok("other");
         }
         let rules = &self.plurals.entries[idx].1;
-        let dec = f64_to_decimal(value)?;
+        let dec = default_rounded(value)?;
         let cat = rules.category_for(&dec);
         Ok(match cat {
             PluralCategory::Zero => "zero",
@@ -1228,6 +1228,16 @@ fn resolved_fraction_digits(
 fn f64_to_decimal(value: f64) -> Result<Decimal, String> {
     Decimal::try_from_f64(value, FloatPrecision::RoundTrip)
         .map_err(|e| format!("invalid decimal {value}: {e}"))
+}
+
+/// PluralRules and RelativeTimeFormat read a number through the default
+/// digit options: at most three fraction digits, halfExpand (ECMA-402
+/// §16.5.3 ResolvePlural, §17.5.2 PartitionRelativeTimePattern).
+fn default_rounded(value: f64) -> Result<Decimal, String> {
+    let mut dec = f64_to_decimal(value)?;
+    dec.round_with_mode(-3, RoundingMode::HalfExpand.signed());
+    dec.trim_end();
+    Ok(dec)
 }
 
 fn rounded_decimal(
