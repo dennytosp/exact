@@ -268,11 +268,8 @@ fn number_format_to_parts_preserves_locale_and_style() {
     }
 }
 
-/// ECMA-402 reads each fraction digit option with DefaultNumberOption:
-/// ToNumber, a RangeError for NaN or a value outside 0 to 100, then floor.
-/// The answers are Node 24's.
 #[test]
-fn fraction_digit_options_take_any_number_up_to_100() {
+fn fraction_digit_options_follow_ecma402() {
     let blob = pack_base(&PackFilter {
         locales: Some(&["en"]),
         calendars: Some(&["gregory"]),
@@ -282,56 +279,66 @@ fn fraction_digit_options_take_any_number_up_to_100() {
         .unwrap()
         .with_intl_postcard(&blob)
         .unwrap();
-    let cases = [
-        ("{ maximumFractionDigits: 25 }", "0.1", "0.1"),
-        (
-            "{ minimumFractionDigits: 22 }",
-            "1",
-            "1.0000000000000000000000",
-        ),
-        ("{ maximumFractionDigits: 100 }", "1.5", "1.5"),
-        (r#"{ minimumFractionDigits: "2" }"#, "1", "1.00"),
-        ("{ maximumFractionDigits: null }", "1.25", "1"),
-        ("{ maximumFractionDigits: true }", "1.25", "1.3"),
-        (
-            "{ maximumFractionDigits: { valueOf() { return 2; } } }",
-            "1.23456",
-            "1.23",
-        ),
-        ("{ minimumFractionDigits: [] }", "1.5", "1.5"),
-        ("{ maximumFractionDigits: 2.9 }", "1.23456", "1.23"),
-        ("{ maximumFractionDigits: 101 }", "1", "RangeError"),
-        ("{ maximumFractionDigits: -1 }", "1", "RangeError"),
-        ("{ maximumFractionDigits: -0.5 }", "1", "RangeError"),
-        (r#"{ maximumFractionDigits: "abc" }"#, "1", "RangeError"),
-        ("{ maximumFractionDigits: 100.5 }", "1", "RangeError"),
-        ("{ maximumFractionDigits: Infinity }", "1", "RangeError"),
-        (
-            r#"{ minimumFractionDigits: "3", maximumFractionDigits: "2" }"#,
-            "1",
-            "RangeError",
-        ),
-    ];
-    let calls: Vec<_> = cases
-        .iter()
-        .map(|(options, value, _)| format!("f({options}, {value})"))
-        .collect();
-    let source = format!(
+    let module = compile_module(
+        "digits.js",
         r#"
-        function f(options, value) {{
-            try {{ return new Intl.NumberFormat("en", options).format(value); }}
-            catch (e) {{ return e.name; }}
-        }}
-        export function digits() {{ return [{}].join("\n"); }}
+        function check(options, value, expected) {
+            const actual = new Intl.NumberFormat("en", options).format(value);
+            if (actual !== expected) throw Error(`expected ${expected}, got ${actual}`);
+        }
+
+        function rejects(options, error) {
+            try { new Intl.NumberFormat("en", options); }
+            catch (e) {
+                if (e instanceof error) return;
+                throw e;
+            }
+            throw Error(`expected ${error.name}`);
+        }
+
+        export function digits() {
+            check({ maximumFractionDigits: 25 }, 0.1, "0.1");
+            check({ minimumFractionDigits: 22 }, 1, "1." + "0".repeat(22));
+            check({ maximumFractionDigits: 100 }, 1.5, "1.5");
+            check({ minimumFractionDigits: 100 }, 1, "1." + "0".repeat(100));
+            check({ maximumFractionDigits: 100 }, 1e-100, "0." + "0".repeat(99) + "1");
+            check({ minimumFractionDigits: "2" }, 1, "1.00");
+            check({ maximumFractionDigits: null }, 1.25, "1");
+            check({ maximumFractionDigits: true }, 1.25, "1.3");
+            check({ maximumFractionDigits: { valueOf() { return 2; } } }, 1.23456, "1.23");
+            check({ minimumFractionDigits: [] }, 1.5, "1.5");
+            check({ maximumFractionDigits: 2.9 }, 1.23456, "1.23");
+            check({ minimumFractionDigits: 2.9, maximumFractionDigits: 2.1 }, 1, "1.00");
+            for (const maximumFractionDigits of [101, -1, -0.5, "abc", 100.5, Infinity]) {
+                rejects({ maximumFractionDigits }, RangeError);
+            }
+            rejects({ minimumFractionDigits: "3", maximumFractionDigits: "2" }, RangeError);
+            rejects({ minimumFractionDigits: 2n }, TypeError);
+            rejects({ maximumFractionDigits: Symbol() }, TypeError);
+            rejects({ maximumFractionDigits: { valueOf() { throw new SyntaxError(); } } }, SyntaxError);
+
+            const order = [];
+            function digit(name, value) {
+                order.push("get " + name);
+                return { valueOf() { order.push("convert " + name); return value; } };
+            }
+            check({
+                notation: "compact",
+                get minimumFractionDigits() { return digit("min", 1); },
+                get maximumFractionDigits() { return digit("max", 2); },
+                get roundingMode() { order.push("roundingMode"); return "ceil"; },
+                get trailingZeroDisplay() { order.push("trailingZeroDisplay"); return "auto"; },
+                get compactDisplay() { order.push("compactDisplay"); return "short"; },
+                get useGrouping() { order.push("useGrouping"); return false; }
+            }, 1231, "1.24K");
+            return order.join(", ");
+        }
         "#,
-        calls.join(", ")
-    );
-    let module = compile_module("digits.js", &source).unwrap();
+    )
+    .unwrap();
     let out = engine.call_stateless(&module, "digits", &[], None).unwrap();
-    let text = Value::from_bytes(&out.value_bytes)
-        .unwrap()
-        .text()
-        .to_owned();
-    let want: Vec<_> = cases.iter().map(|case| case.2).collect();
-    assert_eq!(text, want.join("\n"));
+    assert_eq!(
+        Value::from_bytes(&out.value_bytes).unwrap().text(),
+        "get min, get max, roundingMode, trailingZeroDisplay, convert min, convert max, compactDisplay, useGrouping"
+    );
 }
