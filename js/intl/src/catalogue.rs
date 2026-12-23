@@ -626,7 +626,10 @@ impl IntlCatalogue {
         locale_tag: &str,
         options: &DateTimeOptions,
     ) -> Result<&CachedDateTimeFmt, String> {
-        let has_tz = options.time_zone.is_some() && options.time_style.is_some();
+        let has_tz = matches!(
+            options.time_style,
+            Some(StyleLength::Long | StyleLength::Full)
+        );
         let raw_hash = hash_date_key(locale_tag, options, has_tz);
         if let Some(idx) = self.datetimes.find(raw_hash, |k| {
             k.locale == locale_tag

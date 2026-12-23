@@ -81,7 +81,9 @@ impl DateTimeOptions {
                 } else {
                     TimePrecision::Second
                 });
-                if self.time_zone.is_some() {
+                // CLDR's long and full time formats name the zone; short and
+                // medium do not, whether or not `timeZone` was given.
+                if matches!(time, StyleLength::Long | StyleLength::Full) {
                     fields.zone_style = Some(ZoneStyle::SpecificShort);
                 }
             }

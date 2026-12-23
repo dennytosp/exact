@@ -138,6 +138,43 @@ fn an_offset_zone_name_is_one_part() {
     );
 }
 
+/// CLDR's long and full time styles name the zone and short and medium do
+/// not, whether or not `timeZone` is given. The answers are Node 24's.
+#[test]
+fn time_styles_name_the_zone_by_their_length() {
+    let text = zone_parts(&[
+        ("en-US", r#"{ timeStyle: "short", timeZone: "UTC" }"#),
+        (
+            "en-US",
+            r#"{ timeStyle: "medium", timeZone: "America/New_York" }"#,
+        ),
+        (
+            "en-US",
+            r#"{ dateStyle: "long", timeStyle: "short", timeZone: "America/Los_Angeles" }"#,
+        ),
+        (
+            "de-DE",
+            r#"{ timeStyle: "short", timeZone: "Europe/Berlin" }"#,
+        ),
+        ("en-US", r#"{ timeStyle: "long" }"#),
+    ]);
+    let (am, pm) = (
+        DAY_PERIOD.replace("{}", "AM"),
+        DAY_PERIOD.replace("{}", "PM"),
+    );
+    assert_eq!(
+        text,
+        [
+            format!("hour:12|literal::|minute:00|{am}"),
+            format!("hour:7|literal::|minute:00|literal::|second:00|{pm}"),
+            format!("month:December|literal: |day:31|literal:, |year:1969|literal: at |hour:4|literal::|minute:00|{pm}"),
+            "hour:01|literal::|minute:00".to_owned(),
+            format!("hour:12|literal::|minute:00|literal::|second:00|{am}|literal: |timeZoneName:UTC"),
+        ]
+        .join("\n")
+    );
+}
+
 const DAY_PERIOD: &str = "literal:\u{202f}|dayPeriod:{}";
 
 /// `formatToParts(0)` for each locale and options literal, one line each.
