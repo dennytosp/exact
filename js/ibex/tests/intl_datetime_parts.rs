@@ -102,3 +102,77 @@ fn datetime_parts_preserve_local_fields_and_literals() {
     );
     assert_eq!(call("errors"), "RangeError|RangeError|RangeError|TypeError");
 }
+
+/// An offset zone name is one `timeZoneName` part, as ECMA-402 gives one
+/// part per pattern field. The answers are Node 24's (Chrome 159 differs
+/// only in the space before the day period).
+#[test]
+fn an_offset_zone_name_is_one_part() {
+    let text = zone_parts(&[
+        ("en-US", r#"{ timeStyle: "long", timeZone: "Asia/Tokyo" }"#),
+        (
+            "en-US",
+            r#"{ timeStyle: "long", timeZone: "Asia/Kolkata" }"#,
+        ),
+        ("en-US", r#"{ timeStyle: "long", timeZone: "Etc/GMT+5" }"#),
+        ("de-DE", r#"{ timeStyle: "long", timeZone: "Asia/Tokyo" }"#),
+        (
+            "en-US",
+            r#"{ timeStyle: "long", timeZone: "America/New_York" }"#,
+        ),
+    ]);
+    let (am, pm) = (
+        DAY_PERIOD.replace("{}", "AM"),
+        DAY_PERIOD.replace("{}", "PM"),
+    );
+    assert_eq!(
+        text,
+        [
+            format!("hour:9|literal::|minute:00|literal::|second:00|{am}|literal: |timeZoneName:GMT+9"),
+            format!("hour:5|literal::|minute:30|literal::|second:00|{am}|literal: |timeZoneName:GMT+5:30"),
+            format!("hour:7|literal::|minute:00|literal::|second:00|{pm}|literal: |timeZoneName:GMT-5"),
+            "hour:09|literal::|minute:00|literal::|second:00|literal: |timeZoneName:GMT+9".to_owned(),
+            format!("hour:7|literal::|minute:00|literal::|second:00|{pm}|literal: |timeZoneName:EST"),
+        ]
+        .join("\n")
+    );
+}
+
+const DAY_PERIOD: &str = "literal:\u{202f}|dayPeriod:{}";
+
+/// `formatToParts(0)` for each locale and options literal, one line each.
+fn zone_parts(cases: &[(&str, &str)]) -> String {
+    let blob = pack_base(&PackFilter {
+        locales: Some(&["en-US", "de-DE"]),
+        calendars: Some(&["gregory"]),
+    })
+    .unwrap();
+    let mut engine = IbexEngine::new(EngineConfig::default())
+        .unwrap()
+        .with_intl_postcard(&blob)
+        .unwrap();
+    let calls: Vec<_> = cases
+        .iter()
+        .map(|(locale, options)| format!("parts({locale:?}, {options})"))
+        .collect();
+    let source = format!(
+        r#"
+        function parts(locale, options) {{
+            const f = new Intl.DateTimeFormat(locale, options);
+            const result = f.formatToParts(0);
+            if (result.map(p => p.value).join("") !== f.format(0)) {{
+                throw Error("parts differ from format");
+            }}
+            return result.map(p => p.type + ":" + p.value).join("|");
+        }}
+        export function check() {{ return [{}].join("\n"); }}
+        "#,
+        calls.join(", ")
+    );
+    let module = compile_module("zones.js", &source).unwrap();
+    let out = engine.call_stateless(&module, "check", &[], None).unwrap();
+    Value::from_bytes(&out.value_bytes)
+        .unwrap()
+        .text()
+        .to_owned()
+}

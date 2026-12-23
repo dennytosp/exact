@@ -390,6 +390,11 @@ impl PartsWrite for DateParts {
     ) -> fmt::Result {
         let mut text = CoreWriteAsPartsWrite(crate::blob::StackLocale::empty());
         write(&mut text)?;
+        // ECMA-402 gives each field one part with its text. An offset zone
+        // name came out as an empty part before the one holding the name.
+        if text.0.as_str().is_empty() {
+            return Ok(());
+        }
         self.0.push(FormatPart {
             part_type: part.value,
             value: text.0.into_string(),
