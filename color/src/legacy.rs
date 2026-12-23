@@ -334,10 +334,15 @@ pub(super) fn function_key(
                 Arg::Num(h) | Arg::Angle(h) => h,
                 Arg::Pct(_) => return None,
             };
-            // Chrome converts a computed, space-separated hsl() to RGB
-            // before clipping. Comma syntax still caps both percentages.
+            // Chrome caps both percentages only on its fast path: the comma
+            // syntax, or literal percentages after a hue with a number alpha.
+            // A number, a `none`, a percentage alpha or a computed value
+            // converts to RGB before clipping; CSS Color 4 §7.1 sets no upper
+            // bound.
             let is_hwb = space == LegacySpace::Hwb;
-            let top = if is_hwb || (computed && !legacy) {
+            let fast = matches!(c, [Arg::Num(_) | Arg::Angle(_), Arg::Pct(_), Arg::Pct(_)])
+                && !matches!(alpha.map(component), Some(Some(Arg::Pct(_) | Arg::None)));
+            let top = if is_hwb || !(legacy || fast && !computed) {
                 f64::INFINITY
             } else {
                 1.0
