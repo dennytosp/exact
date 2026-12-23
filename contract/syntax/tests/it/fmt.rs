@@ -983,3 +983,32 @@ fn platform_attribute_keeps_its_full_name() {
     );
     assert_eq!(formatted, source);
 }
+
+#[test]
+fn an_optional_header_slot_keeps_its_mark_on_its_name() {
+    // `@footer?: view`, as docs/site/pages/contract-grammar.md and LLP 1218.000 write it.
+    let body = ":\n  slot\n  view:\n    column:\n      children\n      @footer\n";
+    for header in [
+        "component Card(title: string, @footer?: view)",
+        "component Card(@footer?: view, title: string)",
+        "component Card(title: string, @footer?)",
+        "component Card(@footer?, title: string)",
+        "component Card(title: string, @head?: view, @footer?: view)",
+    ] {
+        let src = format!("{header}{body}");
+        assert_eq!(format(&src).unwrap(), src, "fmt");
+        assert_eq!(format_canonical(&src).unwrap(), src, "fmt --canonical");
+        let spaced = src.replace("?", " ?");
+        assert_eq!(format(&spaced).unwrap(), src, "fmt tightens {spaced:?}");
+    }
+    // A long header breaks across lines and keeps the mark on the name there too.
+    let long = format!(
+        "component Card(title: string, subtitle: string, caption: string, @header?: view, @footer?: view){body}"
+    );
+    let formatted = format(&long).unwrap();
+    assert!(!formatted.contains(" ?"), "{formatted}");
+    assert_eq!(format(&formatted).unwrap(), formatted);
+    // An optional type keeps its own `?` as before.
+    let typed = format!("component Card(title: string?, @footer?: view){body}");
+    assert_eq!(format(&typed).unwrap(), typed);
+}
