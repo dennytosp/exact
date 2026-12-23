@@ -165,6 +165,57 @@ fn an_export_from_before_the_shadow_clause_still_finds_its_baseline() {
     }
 }
 
+/// A `when` on an axis `under scheme=dark` written as one colour is its
+/// line's dark side, over the default's light, as the checker reads it. A
+/// dark edit there re-imports as the new colour alone, which the design
+/// accepts, where a pair keeps its light side; accepted, the round trip
+/// closes.
+#[test]
+fn a_dark_only_when_written_as_one_colour_takes_a_dark_edit() {
+    const SRC: &str = "forma axes\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  surface.page = light-dark(#ffffff, #000000)\n    when dark-style=dim: #161e27\n  ink = #000000\n    when dark-style=dim: #161e27\n  pair = light-dark(#ffffff, #000000)\n    when dark-style=dim: light-dark(#ffffff, #161e27)\n";
+    let (text, mut doc) = exported(SRC);
+    let grey =
+        serde_json::json!({"colorSpace": "srgb", "components": [0.2, 0.2, 0.2], "hex": "#333333"});
+    let tree = &mut doc["modifiers"]["mode"]["contexts"]["dark-style=dim, dark"][0];
+    tree["surface"]["page"]["$value"] = grey.clone();
+    tree["ink"]["$value"] = grey.clone();
+    tree["pair"]["$value"] = grey;
+    let edited = serde_json::to_string_pretty(&doc).unwrap();
+    let import = reimport(&edited, std::slice::from_ref(&text), SRC, &vocab()).unwrap();
+    assert!(import.unmapped.is_empty(), "{:?}", import.unmapped);
+    let dim = vec![("dark-style".to_string(), "dim".to_string())];
+    let mut ops: Vec<(String, Vec<(String, String)>, String)> = import
+        .ops
+        .iter()
+        .map(|op| match op {
+            Op::SetToken {
+                name, when, value, ..
+            } => (name.clone(), when.clone(), value.clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    ops.sort();
+    assert_eq!(
+        ops,
+        [
+            ("ink".to_string(), dim.clone(), "#333333".to_string()),
+            (
+                "pair".to_string(),
+                dim.clone(),
+                "light-dark(#ffffff, #333333)".to_string()
+            ),
+            ("surface.page".to_string(), dim, "#333333".to_string()),
+        ]
+    );
+    let accepted = exact_forma::apply_all(SRC, &import.ops, &vocab())
+        .unwrap()
+        .text;
+    check(&accepted, &vocab()).unwrap();
+    let import = reimport(&edited, std::slice::from_ref(&text), &accepted, &vocab()).unwrap();
+    assert!(import.ops.is_empty(), "{:?}", import.ops);
+    assert!(import.unmapped.is_empty(), "{:?}", import.unmapped);
+}
+
 #[test]
 fn one_changed_value_proposes_exactly_one_set_token() {
     let (text, mut doc) = exported(FIXTURE);

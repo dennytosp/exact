@@ -536,13 +536,18 @@ fn reimport_within(
                     let kept = |dark: bool| {
                         sides_of(&source).map_or(source.clone(), |p| p[usize::from(dark)].clone())
                     };
+                    // A line only dark contexts read, written as one value
+                    // (a `when` on an axis `under scheme=dark`), is that dark
+                    // side alone, as the checker reads it: keep that form.
+                    let dark_only =
+                        members.iter().all(|(_, dark, _)| *dark) && sides_of(&source).is_none();
                     let l = l.unwrap_or_else(|| kept(false));
                     let d = d.unwrap_or_else(|| kept(true));
                     token_ops.push(Op::SetToken {
                         name: written.clone(),
                         when: b.map_or(Vec::new(), |w| decl.whens[w].conds.clone()),
-                        value: if l == d {
-                            l
+                        value: if l == d || dark_only {
+                            d
                         } else {
                             format!("light-dark({l}, {d})")
                         },
