@@ -1001,13 +1001,11 @@ fn an_optional_header_slot_keeps_its_mark_on_its_name() {
         let spaced = src.replace("?", " ?");
         assert_eq!(format(&spaced).unwrap(), src, "fmt tightens {spaced:?}");
     }
-    // A long header breaks across lines and keeps the mark on the name there too.
-    let long = format!(
-        "component Card(title: string, subtitle: string, caption: string, @header?: view, @footer?: view){body}"
-    );
-    let formatted = format(&long).unwrap();
-    assert!(!formatted.contains(" ?"), "{formatted}");
-    assert_eq!(format(&formatted).unwrap(), formatted);
+    // A header written over several lines keeps the mark on the name there too.
+    let lines =
+        format!("component Card(\n  title: string,\n  @header?: view,\n  @footer?: view\n){body}");
+    assert_eq!(format(&lines).unwrap(), lines);
+    assert_eq!(format(&lines.replace("?", " ?")).unwrap(), lines);
     // An optional type keeps its own `?` as before.
     let typed = format!("component Card(title: string?, @footer?: view){body}");
     assert_eq!(format(&typed).unwrap(), typed);
