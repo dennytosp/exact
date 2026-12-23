@@ -89,42 +89,60 @@ fn state_and_presented_cli() {
     run(&["close"]);
 }
 
-/// A state wait reads any app `contract check` accepts (LLP 1172.025 A2):
-/// its derives join the root component's own block, so a `type`, `fn`,
-/// `style`, `test` or component after the root, or a body indented by four
-/// spaces, leaves the wait unchanged.
 #[test]
 fn a_state_wait_reads_an_app_with_declarations_after_its_root() {
-    const ROOT: &str = "component App:\n  state count = 0\n  action inc:\n    count = count + 1\n  view:\n    column:\n      text `${count}` testId=\"msg\"\n      button \"Inc\" press=inc testId=\"inc\"\n";
-    const MANIFEST: &str = r#"{"name": "Hello", "short_name": "Hello", "id": "com.exact.hello", "start_url": "/", "display": "standalone", "app": {"id": "com.exact.hello", "name": "Hello"}}"#;
-    let wide: String = ROOT
-        .lines()
-        .map(|l| format!("{}{l}\n", &l[..l.len() - l.trim_start().len()]))
-        .collect();
+    const ROOT: &str = r#"component App:
+  state count = 0
+  action inc:
+    count = count + 1
+  view:
+    button "Inc" press=inc testId="inc"
+"#;
+    const ITEM: &str = "type Item = {\n  name: string,\n}\n";
+    const TWICE: &str = "fn twice(n: number) -> number = n * 2\n";
+    const LABEL: &str = "component Label:\n  view:\n    text \"label\"\n";
+    let wide = ROOT.replace("  ", "    ");
     let scratch = Scratch::new("wait-after-root");
-    for (name, source) in [
-        ("control", ROOT.to_string()),
-        ("type", format!("{ROOT}\ntype Item = {{\n  name: string,\n}}\n")),
-        ("fn", format!("{ROOT}\nfn twice(n: number) -> number = n * 2\n")),
-        ("style", format!("{ROOT}\nstyle Big:\n  font-size=20\n")),
-        ("test", format!("{ROOT}\ntest \"increments\":\n  tap \"inc\"\n  expect state count == 1\n")),
-        ("between", format!("{ROOT}\ntype Item = {{\n  name: string,\n}}\n\ncomponent Label:\n  view:\n    text \"label\"\n")),
-        ("comment", format!("{ROOT}\n// The label.\ncomponent Label:\n  view:\n    text \"label\"\n")),
-        ("before", format!("type Item = {{\n  name: string,\n}}\n\n{ROOT}\nfn twice(n: number) -> number = n * 2\n")),
-        ("wide", wide.clone()),
-        ("wide-type", format!("{wide}\ntype Item = {{\n    name: string,\n}}\n")),
+    let app = &scratch.0;
+    let path = app.join("app.contract");
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Counter","app":{"id":"com.example.counter","name":"Counter"}}"#,
+    )
+    .unwrap();
+    std::fs::write(&path, format!("{wide}{ITEM}")).unwrap();
+    let run = |words: &[&str]| exact(app, words).unwrap();
+    let wait = || run(&["wait", "--state", "count == 1", "--within", "0"]);
+    assert_eq!(run(&["open", "/"])["verdict"], "pass");
+    assert_eq!(run(&["press", "inc"])["verdict"], "pass");
+    assert_eq!(wait()["verdict"], "pass");
+
+    // Keep the committed count while the wait compiles each edit to the same app.
+    for source in [
+        ROOT.to_owned(),
+        format!("{ROOT}{ITEM}"),
+        format!("{ROOT}{TWICE}"),
+        format!("{ROOT}style Big:\n  font-size=20\n"),
+        format!("{ROOT}test \"increments\":\n  tap \"inc\"\n  expect state count == 1\n"),
+        format!("{ROOT}{ITEM}{LABEL}"),
+        format!("{ROOT}// The label.\n{LABEL}"),
+        format!("{ITEM}{ROOT}{TWICE}"),
+        wide,
+        ROOT.replace("count = 0", "count = (\n    0\n)"),
+        ROOT.replace("App:", "App(\n):"),
     ] {
-        let app = scratch.0.join(name);
-        std::fs::create_dir_all(&app).unwrap();
-        std::fs::write(app.join("app.contract"), &source).unwrap();
-        std::fs::write(app.join("app.json"), MANIFEST).unwrap();
-        let run = |words: &[&str]| exact(&app, words).unwrap();
-        assert_eq!(run(&["open", "/"])["verdict"], "pass", "{name}");
-        assert_eq!(run(&["press", "inc"])["verdict"], "pass", "{name}");
-        let held = run(&["wait", "--state", "count == 1", "--within", "0"]);
-        assert_eq!(held["verdict"], "pass", "{name}: {held}");
-        run(&["close"]);
+        std::fs::write(&path, &source).unwrap();
+        let held = wait();
+        assert_eq!(held["verdict"], "pass", "{source}\n{held}");
     }
+    std::fs::write(&path, ITEM).unwrap();
+    let refusal = wait();
+    assert_eq!(refusal["findings"][0]["id"], "session.refused", "{refusal}");
+    assert!(refusal["findings"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("root component"));
+    run(&["close"]);
 }
 
 #[test]
