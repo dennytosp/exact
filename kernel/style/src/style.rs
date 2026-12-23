@@ -911,13 +911,22 @@ impl ColorValue {
     /// `light-dark()` of two legacy colours; a reference is not valid inside
     /// one (LLP 1095 D1).
     pub(crate) fn parse_pair(text: &str) -> Option<ColorValue> {
-        let inner = text.trim().strip_prefix("light-dark(")?.strip_suffix(')')?;
+        let inner = light_dark_args(text.trim())?;
         let comma = top_level_comma(inner)?;
         Some(ColorValue::LightDark(
             Color::parse(&inner[..comma])?,
             Color::parse(&inner[comma + 1..])?,
         ))
     }
+}
+
+/// The text inside `light-dark(…)`, its name in any ASCII case as CSS reads
+/// a function's name (CSS Syntax 3 §4.3.4).
+pub(crate) fn light_dark_args(text: &str) -> Option<&str> {
+    let head = text
+        .get(..11)
+        .filter(|h| h.eq_ignore_ascii_case("light-dark("))?;
+    text[head.len()..].strip_suffix(')')
 }
 
 /// The comma between two colours, not one inside an `rgb()`.
