@@ -229,3 +229,28 @@ fn when_allows_unicode_whitespace_around_equals() {
     let folded = check(src, &common::vocab()).unwrap();
     assert_eq!(folded.value("ink", 1).unwrap().css(), "#ffffffff");
 }
+
+/// A mix whose conversion overflows is refused, as a relative colour over
+/// the same source is, instead of writing `NaN` into the IR; large but
+/// finite components still mix.
+#[test]
+fn a_mix_that_overflows_is_refused_like_a_relative_colour() {
+    for value in [
+        "color-mix(in hsl, color(srgb 1e200 0 0), red)",
+        "color-mix(in hwb, color(srgb 1e200 0 0), red)",
+        "color-mix(in lch, lab(50 1e200 0), red)",
+        "color-mix(in oklab, lab(50 1e110 0), red)",
+        "color-mix(in oklch, oklab(0.5 1e103 0), red)",
+        "color-mix(in lab, oklab(0.5 1e103 0), red)",
+        "color-mix(in srgb, color(xyz 1e308 0 0), red)",
+        "color-mix(in xyz, color(srgb 1e200 0 0), red)",
+        "color-mix(in srgb, red, color(xyz 1e308 0 0), blue)",
+        "hsl(from color(srgb 1e200 0 0) h s l)",
+    ] {
+        assert_eq!(refused(value), "forma-syntax", "{value}");
+    }
+    assert_eq!(
+        fold("color-mix(in srgb, color(srgb 1e30 0 0), color(srgb 0 0 0))").0,
+        "color(srgb 5e+29 0 0)"
+    );
+}

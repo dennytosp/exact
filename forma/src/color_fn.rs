@@ -707,6 +707,10 @@ pub(crate) fn mix(
             let t = if total > 0.0 { w / total } else { 0.5 };
             acc = step(acc, end(h.wide(), how.space), t, how);
         }
+        // A conversion that overflows leaves no number, as `component` refuses.
+        if !acc.c.iter().all(|c| c.is_finite()) {
+            return Err(syntax("a component that is not finite"));
+        }
         Ok(Half::Wide(wide_from(
             how.space,
             acc.c,
