@@ -1,7 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use exact_layout::*;
+use exact_layout::{resolve_nonneg_edges as padding_edges, *};
 
 pub(crate) type U = LayoutUnit;
 pub(crate) const Z: U = U::ZERO;
@@ -274,7 +274,9 @@ impl Metrics {
         sp: &ConstraintSpace,
         calc: &CalcTable,
     ) -> Result<Self, UnitDiagnostic> {
-        let padding = sides(s.padding, sp.padding_basis(), calc)?;
+        // Padding is never negative, even from `calc()` (CSS Values 4 §10.12,
+        // LLP 1186.000), as in the flex, grid and leaf paths; margins keep `sides`.
+        let padding = physical_sides(padding_edges(&s.padding, sp.padding_basis(), calc)?);
         let border = s.padding_edge_inset();
         let pad = crate::logical::physical_axis_sides(s.writing, padding);
         let brd = crate::logical::physical_axis_sides(s.writing, border);

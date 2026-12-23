@@ -45,7 +45,7 @@ mod work_seed;
 
 pub use button::{button_fits, configure_button_content, ButtonFrame};
 pub use clamp::{ClampFrame, ClampSizes};
-use exact_layout::*;
+use exact_layout::{resolve_nonneg_edges as padding_edges, *};
 pub use flow::requests_alignment;
 use flow::Child;
 pub use geometry::Metrics as BlockMetrics;

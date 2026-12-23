@@ -192,3 +192,85 @@ fn generated_comparison_edits_equal_fresh_and_cross_the_bound() {
         );
     }
 }
+
+/// Padding is never negative (CSS Values 4 §10.12, LLP 1186.000): a `calc()`
+/// padding below zero lays out as one that is exactly zero.
+/// `calc(50% - 80px)` in a 100px parent is -30px and `calc(50% - 50px)` is
+/// 0, in both percentage forms, on each side of a block box under block,
+/// flex and grid, around a box and around text, and on an inline box.
+#[test]
+fn a_calc_padding_below_zero_lays_out_as_zero() {
+    fn laid_out(
+        display: Display,
+        solver: Solver,
+        build: impl FnOnce(&mut SimpleTree, NodeKey),
+    ) -> CanonicalTree {
+        let mut tree = SimpleTree::default();
+        let mut root = block();
+        root.display = display;
+        root.size[0] = LengthValue::Px(100.);
+        let root = tree.insert(None, root);
+        build(&mut tree, root);
+        let mut job = session(tree);
+        job.start(root, space(500), solver).unwrap();
+        let accepted = finish(&mut job, 128).root;
+        canonicalize_fragment_tree(job.arena(), accepted)
+    }
+    let calc = |tree: &mut SimpleTree, authored: bool, negative: bool| {
+        LengthValue::Calc(tree.calc.insert(CalcExpression {
+            px: if negative { -80. } else { -50. },
+            fraction: if authored { 0. } else { 0.5 },
+            percent: if authored {
+                "50".parse().unwrap()
+            } else {
+                Default::default()
+            },
+            ..Default::default()
+        }))
+    };
+    for (display, solver) in [
+        (Display::Block, Solver::Block),
+        (Display::Flex, Solver::Flex),
+        (Display::Grid, Solver::Grid),
+    ] {
+        for authored in [true, false] {
+            for side in 0..4 {
+                for text in [false, true] {
+                    let padded = |tree: &mut SimpleTree, root: NodeKey, negative: bool| {
+                        let mut style = block();
+                        style.padding[side] = calc(tree, authored, negative);
+                        let boxed = tree.insert(Some(root), style);
+                        if text {
+                            let leaf = tree.insert(Some(boxed), BoxStyle::default());
+                            tree.set_text(leaf, "ab cd".into());
+                        } else {
+                            tree.insert(Some(boxed), sized(80., 10.));
+                        }
+                    };
+                    assert_eq!(
+                        laid_out(display, solver, |t, r| padded(t, r, true)),
+                        laid_out(display, solver, |t, r| padded(t, r, false)),
+                        "{display:?}, side {side}, authored {authored}, text {text}"
+                    );
+                }
+            }
+        }
+    }
+    for authored in [true, false] {
+        for side in 0..4 {
+            let span = |tree: &mut SimpleTree, root: NodeKey, negative: bool| {
+                let mut style = BoxStyle::default();
+                style.padding[side] = calc(tree, authored, negative);
+                let span = tree.insert(Some(root), style);
+                tree.set_text(span, "ab".into());
+                let after = tree.insert(Some(root), BoxStyle::default());
+                tree.set_text(after, "cd".into());
+            };
+            assert_eq!(
+                laid_out(Display::Block, Solver::Block, |t, r| span(t, r, true)),
+                laid_out(Display::Block, Solver::Block, |t, r| span(t, r, false)),
+                "inline box, side {side}, authored {authored}"
+            );
+        }
+    }
+}
