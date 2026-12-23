@@ -398,21 +398,20 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             .map_or((None, subject), |(s, r)| (Some(s), r));
         let requested = ticket_ref(reference);
         let qualified = requested.and_then(|(ticket, generation)| Some((ticket, generation?)));
-        // A live test id with the whole text is that node, as every verb reads
-        // a target's whole text first; only then is it another session's request.
-        let foreign = session.is_some_and(|s| requested.is_some() && s != self.name);
-        if qualified.is_some() || foreign {
+        let foreign = session.filter(|&s| requested.is_some() && s != self.name);
+        // A plain ticket for this session takes priority over a matching test id.
+        if qualified.is_some() || foreign.is_some() {
             let scene = self.engine.scene();
             if let Some((node, shown)) = shown_node(&scene, subject) {
                 let turns = self.visible_turns();
                 let mut answer = self.node(&turns, subject, node, shown);
-                if let Some((ticket, generation)) = qualified.filter(|_| !foreign) {
+                if let (Some((ticket, generation)), None) = (qualified, foreign) {
                     answer.abandoned_request = self.abandoned_reference(&scene, ticket, generation);
                 }
                 return Ok(Why::Node(answer));
             }
         }
-        if let Some(session) = session.filter(|&s| requested.is_some() && s != self.name) {
+        if let Some(session) = foreign {
             return Err(format!(
                 "request {reference} is session {session}'s, not this session's ({}); ask `why` in that session's app",
                 self.name
