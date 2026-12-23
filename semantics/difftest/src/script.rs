@@ -446,32 +446,24 @@ pub(crate) fn state_holds(
     comparison: contract_syntax::StateComparison,
     values: &[String],
 ) -> bool {
+    use crate::{property::number, state_path::some_value};
     use contract_syntax::StateComparison as C;
     let Some(got) = got else { return false };
     let mut plain = got;
-    while let Some(inner) = plain
-        .strip_prefix("some(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
+    while let Some(inner) = some_value(plain) {
         plain = inner;
     }
-    // Numbers compare as numbers, as the session's `==` does: -0 is 0.
-    let number = crate::property::number;
-    let same = |value: &str| {
-        number(value)
-            .zip(number(plain))
-            .is_some_and(|(a, b)| a == b)
-    };
     match comparison {
-        C::Equal | C::In => values
-            .iter()
-            .any(|value| value == got || value == plain || same(value)),
-        C::AtLeast | C::AtMost => crate::property::number(plain)
-            .zip(
-                values
-                    .first()
-                    .and_then(|value| crate::property::number(value)),
-            )
+        C::Equal | C::In => values.iter().any(|value| {
+            let actual = if some_value(value).is_some() {
+                got
+            } else {
+                plain
+            };
+            crate::state_path::matches_literal(actual, value)
+        }),
+        C::AtLeast | C::AtMost => number(plain)
+            .zip(values.first().and_then(|value| number(value)))
             .is_some_and(|(got, bound)| {
                 if comparison == C::AtLeast {
                     got >= bound

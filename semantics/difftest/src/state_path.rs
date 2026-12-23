@@ -11,9 +11,8 @@ pub(crate) fn value<'a>(plan: &Plan, step: &'a [String], path: &str) -> Option<C
 }
 
 /// An explicit some(...) assertion needs the terminal wrapper. A path through
-/// an optional parent still follows the value it contains. A final `length`
-/// on a list reads its count as a number, as the session reads Contract's
-/// `list.length` (LLP 1172.025.000).
+/// an optional parent still follows the value it contains. Only a list's
+/// terminal `length` needs a value absent from the trace (LLP 1172.025.000).
 pub(crate) fn resolve<'a>(
     plan: &Plan,
     step: &'a [String],
@@ -54,7 +53,7 @@ pub(crate) fn resolve<'a>(
             if text == "none" {
                 return parts.next().is_none().then_some(Cow::Borrowed(text));
             }
-            text = text.strip_prefix("some(")?.strip_suffix(')')?;
+            text = some_value(text)?;
             ty = plan.type_(ty).elem?;
         }
         let Some(part) = parts.next() else {
@@ -78,9 +77,14 @@ pub(crate) fn resolve<'a>(
                     .find(|(_, f)| plan.str(f.name) == part)?;
                 (index, field.ty, '{', '}')
             }
-            TypeKind::List if part == "length" => {
-                let count = crate::observe::number(count(text)? as f64);
-                return parts.next().is_none().then_some(Cow::Owned(count));
+            TypeKind::List if part == "length" && parts.peek().is_none() => {
+                let mut rest = list(text)?;
+                let mut count = 0usize;
+                while !rest.is_empty() {
+                    take_item(&mut rest)?;
+                    count += 1;
+                }
+                return Some(Cow::Owned(crate::observe::number(count as f64)));
             }
             TypeKind::List => {
                 let index = part.parse::<usize>().ok()?;
@@ -96,31 +100,57 @@ pub(crate) fn resolve<'a>(
     }
 }
 
-/// How many items a printed list holds, in one pass.
-fn count(text: &str) -> Option<usize> {
-    let mut rest = text.strip_prefix('[')?.strip_suffix(']')?;
-    let mut items = 0;
-    while !rest.is_empty() {
-        rest = rest.get(value_len(rest, 0)?..)?;
-        items += 1;
-        if !rest.is_empty() {
-            rest = rest.strip_prefix(',')?;
-        }
-    }
-    Some(items)
+pub(crate) fn some_value(text: &str) -> Option<&str> {
+    text.strip_prefix("some(")?.strip_suffix(')')
+}
+
+fn list(text: &str) -> Option<&str> {
+    text.strip_prefix('[')?.strip_suffix(']')
+}
+
+fn take_item<'a>(rest: &mut &'a str) -> Option<&'a str> {
+    let (value, tail) = rest.split_at(value_len(rest, 0)?);
+    *rest = match tail {
+        "" => "",
+        "," => return None,
+        _ => tail.strip_prefix(',')?,
+    };
+    Some(value)
 }
 
 fn item(text: &str, index: usize, open: char, close: char) -> Option<&str> {
     let mut rest = text.strip_prefix(open)?.strip_suffix(close)?;
-    for i in 0..=index {
-        let len = value_len(rest, 0)?;
-        if i == index {
-            return (rest.len() == len || rest.as_bytes().get(len) == Some(&b','))
-                .then_some(&rest[..len]);
-        }
-        rest = rest[len..].strip_prefix(',')?;
+    for _ in 0..index {
+        take_item(&mut rest)?;
     }
-    None
+    take_item(&mut rest)
+}
+
+/// Numeric equality applies inside lists and explicit options too. Keep the
+/// printed bits intact for the comparison between the runner and Lean.
+pub(crate) fn matches_literal(got: &str, want: &str) -> bool {
+    use crate::property::number;
+    if let Some(n) = number(want) {
+        return number(got) == Some(n);
+    }
+    if got == want {
+        return true;
+    }
+    if let Some(inner) = some_value(want) {
+        return some_value(got).is_some_and(|v| matches_literal(v, inner));
+    }
+    let (Some(mut got), Some(mut want)) = (list(got), list(want)) else {
+        return false;
+    };
+    while !want.is_empty() {
+        let (Some(a), Some(b)) = (take_item(&mut got), take_item(&mut want)) else {
+            return false;
+        };
+        if !matches_literal(a, b) {
+            return false;
+        }
+    }
+    got.is_empty()
 }
 
 /// Skip one canonical value without allocating a tree or splitting inside strings.
