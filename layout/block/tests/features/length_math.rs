@@ -197,9 +197,20 @@ fn generated_comparison_edits_equal_fresh_and_cross_the_bound() {
 /// padding below zero lays out as one that is exactly zero.
 /// `calc(50% - 80px)` in a 100px parent is -30px and `calc(50% - 50px)` is
 /// 0, in both percentage forms, on each side of a block box under block,
-/// flex and grid, around a box and around text, and on an inline box.
+/// flex and grid, around a box, around text and on text that a host measures,
+/// and on an inline box.
 #[test]
 fn a_calc_padding_below_zero_lays_out_as_zero() {
+    struct Measured;
+    impl MeasureLeaf for Measured {
+        fn natural_block_is_final(&self) -> bool {
+            true
+        }
+        fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+            let size = [known[0].unwrap_or(px(40)), known[1].unwrap_or(px(16))];
+            Ok(LeafMetrics::fixed(size))
+        }
+    }
     fn laid_out(
         display: Display,
         solver: Solver,
@@ -211,7 +222,9 @@ fn a_calc_padding_below_zero_lays_out_as_zero() {
         root.size[0] = LengthValue::Px(100.);
         let root = tree.insert(None, root);
         build(&mut tree, root);
-        let mut job = session(tree);
+        let mut solvers = registry();
+        solvers.register_measured_leaves();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
         job.start(root, space(500), solver).unwrap();
         let accepted = finish(&mut job, 128).root;
         canonicalize_fragment_tree(job.arena(), accepted)
@@ -235,12 +248,19 @@ fn a_calc_padding_below_zero_lays_out_as_zero() {
     ] {
         for authored in [true, false] {
             for side in 0..4 {
-                for text in [false, true] {
+                for content in ["box", "text", "measured text"] {
                     let padded = |tree: &mut SimpleTree, root: NodeKey, negative: bool| {
                         let mut style = block();
                         style.padding[side] = calc(tree, authored, negative);
+                        if content == "measured text" {
+                            style.leaf_sizing = LeafSizing::BlockText;
+                        }
                         let boxed = tree.insert(Some(root), style);
-                        if text {
+                        if content == "measured text" {
+                            let epoch = tree.epoch(boxed);
+                            tree.set_measured_leaf(boxed, epoch, Some(std::rc::Rc::new(Measured)))
+                                .unwrap();
+                        } else if content == "text" {
                             let leaf = tree.insert(Some(boxed), BoxStyle::default());
                             tree.set_text(leaf, "ab cd".into());
                         } else {
@@ -250,7 +270,7 @@ fn a_calc_padding_below_zero_lays_out_as_zero() {
                     assert_eq!(
                         laid_out(display, solver, |t, r| padded(t, r, true)),
                         laid_out(display, solver, |t, r| padded(t, r, false)),
-                        "{display:?}, side {side}, authored {authored}, text {text}"
+                        "{display:?}, side {side}, authored {authored}, {content}"
                     );
                 }
             }
@@ -273,4 +293,21 @@ fn a_calc_padding_below_zero_lays_out_as_zero() {
             );
         }
     }
+}
+
+/// The room a host leaves a content box is less its padding, which is never negative.
+#[test]
+fn a_host_cap_takes_a_calc_padding_below_zero_as_zero() {
+    let mut calc = SimpleTree::default().calc;
+    let mut style = block();
+    style.box_sizing = BoxSizing::ContentBox;
+    style.padding = [LengthValue::Calc(calc.insert(CalcExpression {
+        px: -80.,
+        percent: "50".parse().unwrap(),
+        ..Default::default()
+    })); 4];
+    let room = LeafMetrics::fixed([px(100); 2]);
+    let host = HostBlock::measure(&room, [HostAxis::Definite, HostAxis::Maximum]).unwrap();
+    let capped = host.root_style(&style, &calc).unwrap();
+    assert_eq!(capped.max_size[1], LengthValue::Px(100.));
 }
