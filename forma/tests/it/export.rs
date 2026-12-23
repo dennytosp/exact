@@ -1219,48 +1219,128 @@ theme
     assert!(import.unmapped.is_empty(), "{:?}", import.unmapped);
 }
 
-#[test]
-fn a_curve_and_its_lossy_export_round_trip_against_each_other() {
-    let curve = "CUBIC-BEZIER(0.2, 0, 0, 1)";
+const CURVE: &str = "CUBIC-BEZIER(0.2, 0, 0, 1)";
+
+fn curve_exports() -> (String, Value, Value) {
     let src =
-        format!("forma motion\n\ntheme\n  easing.out = {curve}\n  easing.copy = easing.out\n");
-    let (text, mut doc) = exported(&src);
+        format!("forma motion\n\ntheme\n  easing.out = {CURVE}\n  easing.copy = easing.out\n");
+    let (_, doc) = exported(&src);
     let mut old = doc.clone();
+    old["sets"]["exact"]["sources"][0]["$extensions"]["exact"]
+        .as_object_mut()
+        .unwrap()
+        .remove("bezierSources");
     for mode in ["light", "dark"] {
         for name in ["out", "copy"] {
             let token = &mut context(&mut old, mode)["easing"][name];
             token["$value"] = serde_json::json!([0, 0, 1, 1]);
-            token["$extensions"]["exact"]["lossy"] = curve.into();
+            token["$extensions"]["exact"]["lossy"] = CURVE.into();
         }
     }
-    let saved = old.to_string();
-    for (incoming, baseline) in [(&saved, &text), (&text, &saved)] {
-        let import = reimport(incoming, std::slice::from_ref(baseline), &src, &vocab()).unwrap();
+    (src, doc, old)
+}
+
+#[test]
+fn a_curve_and_its_lossy_export_round_trip_against_each_other() {
+    let (src, doc, old) = curve_exports();
+    let unchanged = |incoming: &Value, baseline: &Value| {
+        let import = reimport(
+            &incoming.to_string(),
+            &[baseline.to_string()],
+            &src,
+            &vocab(),
+        )
+        .unwrap();
         assert!(
             import.ops.is_empty() && import.unmapped.is_empty(),
             "{import:?}"
         );
+    };
+    unchanged(&old, &doc);
+    unchanged(&doc, &old);
+    for mode in ["light", "dark"] {
+        let mut partial = old.clone();
+        let token = &mut context(&mut partial, mode)["easing"]["out"];
+        token.as_object_mut().unwrap().remove("$extensions");
+        unchanged(&partial, &doc);
+        unchanged(&doc, &partial);
     }
+    let mut no_header = old.clone();
+    no_header["sets"]["exact"]["sources"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("$extensions");
+    unchanged(&no_header, &doc);
+    let mut stripped = old.clone();
+    for mode in ["light", "dark"] {
+        for name in ["out", "copy"] {
+            context(&mut stripped, mode)["easing"][name]["$extensions"]["exact"]
+                .as_object_mut()
+                .unwrap()
+                .remove("lossy");
+        }
+    }
+    unchanged(&stripped, &old);
+    unchanged(&stripped, &doc);
+}
 
-    // A deliberate edit to linear has no loss marker. Editing the fallback
-    // to another curve must also change just the edited token.
-    for (file, points, expected) in [
-        (&mut doc, [0.0, 0.0, 1.0, 1.0], "cubic-bezier(0, 0, 1, 1)"),
+#[test]
+fn edits_to_a_curve_or_its_fallback_survive_either_baseline() {
+    let (src, doc, old) = curve_exports();
+    let changed = src.replace(CURVE, "ease-in");
+    let linear = [0.0, 0.0, 1.0, 1.0];
+    let other = [0.3, 0.0, 0.4, 1.0];
+    let original = [0.2, 0.0, 0.0, 1.0];
+    for (file, design, name, points, expected) in [
+        (&doc, &src, "out", linear, "cubic-bezier(0, 0, 1, 1)"),
+        (&doc, &src, "copy", linear, "cubic-bezier(0, 0, 1, 1)"),
+        (&old, &src, "copy", other, "cubic-bezier(0.3, 0, 0.4, 1)"),
+        // Restoring the original points edits a file that started at linear.
         (
-            &mut old,
-            [0.3, 0.0, 0.4, 1.0],
-            "cubic-bezier(0.3, 0, 0.4, 1)",
+            &old,
+            &changed,
+            "out",
+            original,
+            "cubic-bezier(0.2, 0, 0, 1)",
         ),
     ] {
+        let mut edited = file.clone();
         for mode in ["light", "dark"] {
-            context(file, mode)["easing"]["copy"]["$value"] = serde_json::json!(points);
+            context(&mut edited, mode)["easing"][name]["$value"] = serde_json::json!(points);
         }
-        let import = reimport(&file.to_string(), &[], &src, &vocab()).unwrap();
-        assert!(import.unmapped.is_empty(), "{import:?}");
-        let [Op::SetToken { name, value, .. }] = import.ops.as_slice() else {
-            panic!("{import:?}")
-        };
-        assert_eq!(name, "easing.copy");
-        assert_eq!(value, expected);
+        for baseline in [&old, &doc] {
+            let import = reimport(
+                &edited.to_string(),
+                &[baseline.to_string()],
+                design,
+                &vocab(),
+            )
+            .unwrap();
+            assert!(import.unmapped.is_empty(), "{import:?}");
+            let [Op::SetToken {
+                name: token, value, ..
+            }] = import.ops.as_slice()
+            else {
+                panic!("{import:?}")
+            };
+            assert_eq!(token, &format!("easing.{name}"));
+            assert_eq!(value, expected);
+        }
     }
+}
+
+#[test]
+fn a_non_finite_lossy_curve_cannot_hide_a_null_coordinate() {
+    let (src, mut doc, mut old) = curve_exports();
+    let invalid = "CUBIC-BEZIER(NaN, 0, 0, 1)";
+    doc["sets"]["exact"]["sources"][0]["$extensions"]["exact"]["bezierSources"]["easing.out"] =
+        invalid.into();
+    for mode in ["light", "dark"] {
+        context(&mut doc, mode)["easing"]["out"]["$value"][0] = Value::Null;
+        context(&mut old, mode)["easing"]["out"]["$extensions"]["exact"]["lossy"] = invalid.into();
+    }
+    let import = reimport(&doc.to_string(), &[old.to_string()], &src, &vocab()).unwrap();
+    assert!(import.ops.is_empty(), "{import:?}");
+    assert_eq!(import.unmapped.len(), 1, "{import:?}");
+    assert_eq!(import.unmapped[0].name, "easing.out");
 }

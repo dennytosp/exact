@@ -100,7 +100,7 @@ fn shadows(s: &crate::Shadows, dark: bool, vocab: &Vocab) -> Option<Json> {
     })
 }
 
-const LINEAR: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+pub(crate) const LINEAR: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// The curve an easing keyword is, CSS's.
 fn keyword_curve(e: &str) -> Option<[f64; 4]> {
@@ -115,26 +115,19 @@ fn keyword_curve(e: &str) -> Option<[f64; 4]> {
 }
 
 /// Forma keeps the original spelling of CSS function names.
-fn bezier(e: &str) -> Option<[f64; 4]> {
+pub(crate) fn bezier_call(e: &str) -> Option<(&str, &str)> {
     let (name, rest) = e.trim().split_once('(')?;
-    let inner = rest
-        .strip_suffix(')')
-        .filter(|_| name.eq_ignore_ascii_case("cubic-bezier"))?;
-    let mut parts = inner.split(',');
-    let a = exact_num::parse_f64(parts.next()?.trim()).ok()?;
-    let b = exact_num::parse_f64(parts.next()?.trim()).ok()?;
-    let c = exact_num::parse_f64(parts.next()?.trim()).ok()?;
-    let d = exact_num::parse_f64(parts.next()?.trim()).ok()?;
-    parts.next().is_none().then_some([a, b, c, d])
+    let inner = rest.strip_suffix(')')?;
+    name.eq_ignore_ascii_case("cubic-bezier")
+        .then_some((name, inner))
 }
 
-/// Two exports of the same design share a digest even when one records
-/// the curve only in `lossy`. An edit to either value breaks the match.
-fn is_curve_fallback(value: &Json, exact: &Json, curve: &Json) -> bool {
-    let Some(points) = exact["lossy"].as_str().and_then(bezier) else {
-        return false;
-    };
-    alike(value, &json!(LINEAR)) && alike(curve, &json!(points))
+pub(crate) fn bezier(e: &str) -> Option<[f64; 4]> {
+    let (_, inner) = bezier_call(e)?;
+    let mut parts = inner.split(',');
+    let mut next = || exact_num::css_f64(parts.next()?.trim());
+    let points = [next()?, next()?, next()?, next()?];
+    parts.next().is_none().then_some(points)
 }
 
 /// `members` as one string or a list, as DTCG's `fontFamily` takes them.
@@ -518,20 +511,12 @@ pub(crate) fn reimport_ops(
         // kept `$extensions` (a style deleted there is gone), else the
         // baseline's.
         let (base, kept) = baseline(&sides[0]);
-        let same_sides = alike(&light, &dark);
-        if ty == "cubicBezier"
-            && same_sides
-            && (is_curve_fallback(&light, &theirs, &base)
-                || is_curve_fallback(&base, &kept, &light))
-        {
-            continue;
-        }
         let exact = if theirs.is_object() { theirs } else { kept };
         // Check each side before combining them so the report names the edited context.
         for (side, value) in sides.iter().zip([&light, &dark]) {
             check_placeholder(&ty, value, &exact).map_err(|why| (side.clone(), why))?;
         }
-        let text = if same_sides {
+        let text = if alike(&light, &dark) {
             read(&ty, &light, &base, &exact)
         } else if ty == "shadow" {
             // A shadow's colour may differ by scheme: one value, its colours
