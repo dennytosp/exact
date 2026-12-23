@@ -80,14 +80,16 @@ function number(t) {
   const v = Number(t);
   return Number.isFinite(v) ? v : null;
 }
-const channel = (v) => Math.round(Math.min(255, Math.max(0, v)));
+// An overflowing hsl() can give NaN, which is 0 in a channel.
+const channel = (v) => Math.round(Math.min(255, Math.max(0, v))) || 0;
 function alphaOf(t) {
   let a = 1;
   if (t !== undefined) { const c = component(t); if (!c) return null; a = c.pct !== undefined ? c.pct / 100 : c.num; }
   return Math.round(Math.min(1, Math.max(0, a)) * 255) / 255;
 }
 function hsl(h, s, l) {
-  h = ((h % 360) + 360) % 360;
+  h %= 360;
+  if (h < 0) h += 360; // Adding a turn to a positive hue would round it.
   const f = (n) => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.min(Math.max(Math.min(k - 3, 9 - k), -1), 1); };
   return [f(0), f(8), f(4)];
 }

@@ -1019,3 +1019,25 @@ fn color_components_use_css_number_syntax_and_rounding() {
         );
     }
 }
+
+#[test]
+fn an_hsl_percentage_over_100_reads_back_as_the_same_color() {
+    for (text, rgb, css) in [
+        ("hsl(120 120 30)", [0, 168, 0], "hsl(120 120 30)"),
+        ("hsl(120 120% 30%)", [0, 153, 0], "hsl(120 100% 30%)"),
+        (
+            "hsl(120 120% 30% / none)",
+            [0, 168, 0],
+            "hsl(120 120 30 / none)",
+        ),
+        ("hsl(17.2 125 50)", [255, 60, 0], "hsl(17.2 125 50)"),
+        ("hsl(120 200 -20)", [0, 0, 0], "hsl(120 200 0)"),
+    ] {
+        let Some(Parsed::Legacy(c, w)) = parse(text) else {
+            panic!("{text}")
+        };
+        assert_eq!([c.r, c.g, c.b], rgb, "{text}");
+        assert_eq!(w.css(), css, "{text}");
+        assert_eq!(parse(css), Some(Parsed::Legacy(c, w)), "{text}");
+    }
+}
