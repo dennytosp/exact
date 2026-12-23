@@ -828,3 +828,37 @@ component Head:
         assert_eq!(node["instance"]["line"], outer);
     }
 }
+
+/// `why` reads a subject's whole text as a live test id first, as `press`
+/// and `show` do: a test id shaped `<word>/<digits>` is that node, not
+/// another session's request, which a subject no node holds still is.
+#[test]
+fn why_answers_a_live_test_id_with_a_slash_before_a_request() {
+    const APP: &str = "component App:\n  state count = 0\n  action inc:\n    count = count + 1\n  view:\n    column:\n      text `${count}` testId=\"msg\"\n      button \"Inc\" press=inc testId=\"step/2\"\n      button \"Inc\" press=inc testId=\"files/10\"\n      button \"Inc\" press=inc testId=\"nav/admin\"\n";
+    const MANIFEST: &str = r#"{"name": "Hello", "short_name": "Hello", "id": "com.exact.hello", "start_url": "/", "display": "standalone", "app": {"id": "com.exact.hello", "name": "Hello"}}"#;
+    let scratch = Scratch::new("why-slash");
+    let app = scratch.0.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("app.contract"), APP).unwrap();
+    std::fs::write(app.join("app.json"), MANIFEST).unwrap();
+    let run = |words: &[&str]| exact(&app, words).unwrap();
+    assert_eq!(run(&["open", "/"])["verdict"], "pass");
+    for id in ["step/2", "files/10", "nav/admin"] {
+        let why = run(&["why", id]);
+        let text = why["result"]["text"].as_str().unwrap_or_default();
+        assert!(text.starts_with(&format!("node {id} ")), "{id}: {why}");
+    }
+    let foreign = run(&["why", "other/3"]);
+    assert_eq!(
+        foreign["findings"][0]["id"], "session.why-unanswered",
+        "{foreign}"
+    );
+    assert!(
+        foreign["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("session other's"),
+        "{foreign}"
+    );
+    run(&["close"]);
+}
