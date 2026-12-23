@@ -267,3 +267,71 @@ fn number_format_to_parts_preserves_locale_and_style() {
         );
     }
 }
+
+/// ECMA-402 reads each fraction digit option with DefaultNumberOption:
+/// ToNumber, a RangeError for NaN or a value outside 0 to 100, then floor.
+/// The answers are Node 24's.
+#[test]
+fn fraction_digit_options_take_any_number_up_to_100() {
+    let blob = pack_base(&PackFilter {
+        locales: Some(&["en"]),
+        calendars: Some(&["gregory"]),
+    })
+    .unwrap();
+    let mut engine = IbexEngine::new(EngineConfig::default())
+        .unwrap()
+        .with_intl_postcard(&blob)
+        .unwrap();
+    let cases = [
+        ("{ maximumFractionDigits: 25 }", "0.1", "0.1"),
+        (
+            "{ minimumFractionDigits: 22 }",
+            "1",
+            "1.0000000000000000000000",
+        ),
+        ("{ maximumFractionDigits: 100 }", "1.5", "1.5"),
+        (r#"{ minimumFractionDigits: "2" }"#, "1", "1.00"),
+        ("{ maximumFractionDigits: null }", "1.25", "1"),
+        ("{ maximumFractionDigits: true }", "1.25", "1.3"),
+        (
+            "{ maximumFractionDigits: { valueOf() { return 2; } } }",
+            "1.23456",
+            "1.23",
+        ),
+        ("{ minimumFractionDigits: [] }", "1.5", "1.5"),
+        ("{ maximumFractionDigits: 2.9 }", "1.23456", "1.23"),
+        ("{ maximumFractionDigits: 101 }", "1", "RangeError"),
+        ("{ maximumFractionDigits: -1 }", "1", "RangeError"),
+        ("{ maximumFractionDigits: -0.5 }", "1", "RangeError"),
+        (r#"{ maximumFractionDigits: "abc" }"#, "1", "RangeError"),
+        ("{ maximumFractionDigits: 100.5 }", "1", "RangeError"),
+        ("{ maximumFractionDigits: Infinity }", "1", "RangeError"),
+        (
+            r#"{ minimumFractionDigits: "3", maximumFractionDigits: "2" }"#,
+            "1",
+            "RangeError",
+        ),
+    ];
+    let calls: Vec<_> = cases
+        .iter()
+        .map(|(options, value, _)| format!("f({options}, {value})"))
+        .collect();
+    let source = format!(
+        r#"
+        function f(options, value) {{
+            try {{ return new Intl.NumberFormat("en", options).format(value); }}
+            catch (e) {{ return e.name; }}
+        }}
+        export function digits() {{ return [{}].join("\n"); }}
+        "#,
+        calls.join(", ")
+    );
+    let module = compile_module("digits.js", &source).unwrap();
+    let out = engine.call_stateless(&module, "digits", &[], None).unwrap();
+    let text = Value::from_bytes(&out.value_bytes)
+        .unwrap()
+        .text()
+        .to_owned();
+    let want: Vec<_> = cases.iter().map(|case| case.2).collect();
+    assert_eq!(text, want.join("\n"));
+}

@@ -332,13 +332,13 @@ fn read_opt_u8(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<u8>, JsVa
     if val.is_undefined() {
         return Ok(None);
     }
-    let n = val
-        .as_f64()
-        .ok_or_else(|| vm.make_range_error(&format!("invalid numeric option {key}")))?;
-    if !n.is_finite() || !(0.0..=21.0).contains(&n) {
+    // ECMA-402 DefaultNumberOption: ToNumber, refuse NaN or a value outside
+    // 0..=100 (the fraction digit bounds since ES2023), then floor.
+    let n = to_number(vm, val)?;
+    if !(0.0..=100.0).contains(&n) {
         return Err(vm.make_range_error(&format!("out-of-range option {key}")));
     }
-    Ok(Some(n as u8))
+    Ok(Some(n.floor() as u8))
 }
 
 fn read_style(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<StyleLength>, JsValue> {
