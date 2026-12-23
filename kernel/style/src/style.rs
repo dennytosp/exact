@@ -733,6 +733,11 @@ fn absolute_length(token: &str) -> Option<Dimension> {
     if let Some(n) = token.strip_suffix('%') {
         return parse_css_f32(n).map(Dimension::Percent);
     }
+    // `Q`, a quarter-millimetre, is the one single-letter unit (CSS Values 4
+    // §6.2).
+    if let Some(n) = token.strip_suffix(['q', 'Q']) {
+        return parse_css_f32(n).map(|v| Dimension::Points(v * (96.0 / 101.6)));
+    }
     let split = token.len().checked_sub(2)?;
     let (n, unit) = (token.get(..split)?, token.get(split..)?);
     let scale = if unit.eq_ignore_ascii_case("in") {
