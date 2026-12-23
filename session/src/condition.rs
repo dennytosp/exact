@@ -1,6 +1,6 @@
 //! Compiler admission for state waits; the engine evaluates the resulting bytecode.
 use crate::api::Until;
-use contract_syntax::{BinOp, Expr, Lexer, TokenKind};
+use contract_syntax::{BinOp, Expr, Lexer, Token, TokenKind};
 use std::path::Path;
 
 pub fn compile(app: &Path, expression: &str) -> Result<Until, String> {
@@ -29,14 +29,18 @@ fn compile_checked(app: &Path, expression: &str, boolean: bool) -> Result<Until,
         expressions.extend(operands(expression)?);
     }
     let parsed = contract_syntax::parse(&source).map_err(|e| e.to_string())?;
-    let next = parsed
-        .components
-        .get(1)
-        .map(|c| c.span.line as usize - 1)
-        .unwrap_or(source.lines().count());
+    // The derives close the root's own block, at its body's indentation, so a
+    // `type`, `fn`, `style` or `test` after it stays a declaration: the block
+    // ends at the first token in column 1 (spaces indent; layout tokens are empty).
+    let top = parsed.components[0].span.line;
+    let tokens = Lexer::tokenize(&source, 1).map_err(|e| e.message)?;
+    let real = |t: &&Token| t.span.line > top && t.span.end_col > t.span.col;
+    let mut rest = tokens.iter().filter(real);
+    let indent = " ".repeat(rest.next().map_or(3, |t| t.span.col as usize) - 1);
+    let next = rest.find(|t| t.span.col == 1).map(|t| t.span.line - 1);
     let offset = source
         .split_inclusive('\n')
-        .take(next)
+        .take(next.map_or(usize::MAX, |n| n as usize))
         .map(str::len)
         .sum::<usize>();
     let mut names = vec![];
@@ -46,7 +50,7 @@ fn compile_checked(app: &Path, expression: &str, boolean: bool) -> Result<Until,
         if source.contains(&name) {
             return Err(format!("reserved observation name `{name}`; rename it"));
         }
-        declarations += &format!("  derive {name} = {expr}\n");
+        declarations += &format!("{indent}derive {name} = {expr}\n");
         names.push(name);
     }
     let augmented = format!("{}{}{}", &source[..offset], declarations, &source[offset..]);
