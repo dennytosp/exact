@@ -52,3 +52,34 @@ fn plural_rules_round_to_three_fraction_digits() {
     let want: Vec<_> = cases.iter().map(|case| case.3).collect();
     assert_eq!(run(&calls.join(", ")), want.join("\n"));
 }
+
+#[test]
+fn relative_time_rounds_and_reads_negative_zero_as_now() {
+    let cases = [
+        ("en", "{}", "1.23456", "day", "in 1.235 days"),
+        ("en", "{}", "1.0001", "day", "in 1 day"),
+        ("de", "{}", "-2.0004", "day", "vor 2 Tagen"),
+        ("en", "{}", "1000.0004", "day", "in 1,000 days"),
+        (
+            "en",
+            r#"{ style: "short" }"#,
+            "2.71828",
+            "hour",
+            "in 2.718 hr.",
+        ),
+        ("en", "{}", "-0", "day", "0 days ago"),
+        ("en", r#"{ numeric: "auto" }"#, "-0", "day", "today"),
+        ("en", r#"{ numeric: "auto" }"#, "-0", "year", "this year"),
+        ("en", r#"{ numeric: "auto" }"#, "0", "day", "today"),
+        ("en", r#"{ numeric: "auto" }"#, "1", "day", "tomorrow"),
+        ("en", r#"{ numeric: "auto" }"#, "1.5", "day", "in 1.5 days"),
+    ];
+    let calls: Vec<_> = cases
+        .iter()
+        .map(|(locale, options, value, unit, _)| {
+            format!("new Intl.RelativeTimeFormat({locale:?}, {options}).format({value}, {unit:?})")
+        })
+        .collect();
+    let want: Vec<_> = cases.iter().map(|case| case.4).collect();
+    assert_eq!(run(&calls.join(", ")), want.join("\n"));
+}

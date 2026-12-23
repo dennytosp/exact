@@ -981,7 +981,9 @@ impl IntlCatalogue {
             }
         };
         let rtf = &self.relatives.entries[idx].1;
-        let dec = f64_to_decimal(value)?;
+        // Under "auto" ToString(-0) is "0", so -0 reads as now ("today").
+        let auto_zero = numeric == RelativeNumeric::Auto && value == 0.0;
+        let dec = default_rounded(if auto_zero { 0.0 } else { value })?;
         rtf.format(dec).write_to(out).map_err(|e| e.to_string())
     }
 
