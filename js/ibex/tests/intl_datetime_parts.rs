@@ -9,7 +9,7 @@ use exact_plan::Value;
 #[test]
 fn datetime_parts_preserve_local_fields_and_literals() {
     let blob = pack_base(&PackFilter {
-        locales: Some(&["en-US", "fr-FR", "ja-JP"]),
+        locales: Some(&["en-US", "fr-FR", "ja-JP", "de-DE"]),
         calendars: Some(&["gregory"]),
     })
     .unwrap();
@@ -51,6 +51,28 @@ fn datetime_parts_preserve_local_fields_and_literals() {
                 parts("fr-FR", { timeStyle: "short" }, 0),
                 parts("en-US", { dateStyle: "full", timeStyle: "long",
                     timeZone: "America/New_York" }, 0),
+            ].join("\n");
+        }
+
+        export function offsetZones() {
+            const long = (locale, timeZone) => parts(locale, { timeStyle: "long", timeZone }, 0);
+            return [
+                long("en-US", "Asia/Tokyo"),
+                long("en-US", "Asia/Kolkata"),
+                long("en-US", "Etc/GMT+5"),
+                long("de-DE", "Asia/Tokyo"),
+                long("en-US", "America/New_York"),
+            ].join("\n");
+        }
+
+        export function timeStyles() {
+            return [
+                parts("en-US", { timeStyle: "short", timeZone: "UTC" }, 0),
+                parts("en-US", { timeStyle: "medium", timeZone: "America/New_York" }, 0),
+                parts("en-US", { dateStyle: "long", timeStyle: "short",
+                    timeZone: "America/Los_Angeles" }, 0),
+                parts("de-DE", { timeStyle: "short", timeZone: "Europe/Berlin" }, 0),
+                parts("en-US", { timeStyle: "long" }, 0),
             ].join("\n");
         }
 
@@ -100,33 +122,11 @@ fn datetime_parts_preserve_local_fields_and_literals() {
         ]
         .join("\n")
     );
-    assert_eq!(call("errors"), "RangeError|RangeError|RangeError|TypeError");
-}
-
-/// An offset zone name is one `timeZoneName` part, as ECMA-402 gives one
-/// part per pattern field. The answers are Node 24's (Chrome 159 differs
-/// only in the space before the day period).
-#[test]
-fn an_offset_zone_name_is_one_part() {
-    let text = zone_parts(&[
-        ("en-US", r#"{ timeStyle: "long", timeZone: "Asia/Tokyo" }"#),
-        (
-            "en-US",
-            r#"{ timeStyle: "long", timeZone: "Asia/Kolkata" }"#,
-        ),
-        ("en-US", r#"{ timeStyle: "long", timeZone: "Etc/GMT+5" }"#),
-        ("de-DE", r#"{ timeStyle: "long", timeZone: "Asia/Tokyo" }"#),
-        (
-            "en-US",
-            r#"{ timeStyle: "long", timeZone: "America/New_York" }"#,
-        ),
-    ]);
-    let (am, pm) = (
-        DAY_PERIOD.replace("{}", "AM"),
-        DAY_PERIOD.replace("{}", "PM"),
-    );
+    // Node 24 uses a narrow no-break space before the day period.
+    let am = "literal:\u{202f}|dayPeriod:AM";
+    let pm = "literal:\u{202f}|dayPeriod:PM";
     assert_eq!(
-        text,
+        call("offsetZones"),
         [
             format!("hour:9|literal::|minute:00|literal::|second:00|{am}|literal: |timeZoneName:GMT+9"),
             format!("hour:5|literal::|minute:30|literal::|second:00|{am}|literal: |timeZoneName:GMT+5:30"),
@@ -136,34 +136,8 @@ fn an_offset_zone_name_is_one_part() {
         ]
         .join("\n")
     );
-}
-
-/// CLDR's long and full time styles name the zone and short and medium do
-/// not, whether or not `timeZone` is given. The answers are Node 24's.
-#[test]
-fn time_styles_name_the_zone_by_their_length() {
-    let text = zone_parts(&[
-        ("en-US", r#"{ timeStyle: "short", timeZone: "UTC" }"#),
-        (
-            "en-US",
-            r#"{ timeStyle: "medium", timeZone: "America/New_York" }"#,
-        ),
-        (
-            "en-US",
-            r#"{ dateStyle: "long", timeStyle: "short", timeZone: "America/Los_Angeles" }"#,
-        ),
-        (
-            "de-DE",
-            r#"{ timeStyle: "short", timeZone: "Europe/Berlin" }"#,
-        ),
-        ("en-US", r#"{ timeStyle: "long" }"#),
-    ]);
-    let (am, pm) = (
-        DAY_PERIOD.replace("{}", "AM"),
-        DAY_PERIOD.replace("{}", "PM"),
-    );
     assert_eq!(
-        text,
+        call("timeStyles"),
         [
             format!("hour:12|literal::|minute:00|{am}"),
             format!("hour:7|literal::|minute:00|literal::|second:00|{pm}"),
@@ -173,43 +147,5 @@ fn time_styles_name_the_zone_by_their_length() {
         ]
         .join("\n")
     );
-}
-
-const DAY_PERIOD: &str = "literal:\u{202f}|dayPeriod:{}";
-
-/// `formatToParts(0)` for each locale and options literal, one line each.
-fn zone_parts(cases: &[(&str, &str)]) -> String {
-    let blob = pack_base(&PackFilter {
-        locales: Some(&["en-US", "de-DE"]),
-        calendars: Some(&["gregory"]),
-    })
-    .unwrap();
-    let mut engine = IbexEngine::new(EngineConfig::default())
-        .unwrap()
-        .with_intl_postcard(&blob)
-        .unwrap();
-    let calls: Vec<_> = cases
-        .iter()
-        .map(|(locale, options)| format!("parts({locale:?}, {options})"))
-        .collect();
-    let source = format!(
-        r#"
-        function parts(locale, options) {{
-            const f = new Intl.DateTimeFormat(locale, options);
-            const result = f.formatToParts(0);
-            if (result.map(p => p.value).join("") !== f.format(0)) {{
-                throw Error("parts differ from format");
-            }}
-            return result.map(p => p.type + ":" + p.value).join("|");
-        }}
-        export function check() {{ return [{}].join("\n"); }}
-        "#,
-        calls.join(", ")
-    );
-    let module = compile_module("zones.js", &source).unwrap();
-    let out = engine.call_stateless(&module, "check", &[], None).unwrap();
-    Value::from_bytes(&out.value_bytes)
-        .unwrap()
-        .text()
-        .to_owned()
+    assert_eq!(call("errors"), "RangeError|RangeError|RangeError|TypeError");
 }

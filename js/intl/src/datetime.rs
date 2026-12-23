@@ -81,9 +81,8 @@ impl DateTimeOptions {
                 } else {
                     TimePrecision::Second
                 });
-                // CLDR's long and full time formats name the zone; short and
-                // medium do not, whether or not `timeZone` was given.
                 if matches!(time, StyleLength::Long | StyleLength::Full) {
+                    // The packed data only has short zone names.
                     fields.zone_style = Some(ZoneStyle::SpecificShort);
                 }
             }
@@ -392,15 +391,14 @@ impl PartsWrite for DateParts {
     ) -> fmt::Result {
         let mut text = CoreWriteAsPartsWrite(crate::blob::StackLocale::empty());
         write(&mut text)?;
-        // ECMA-402 gives each field one part with its text. An offset zone
-        // name came out as an empty part before the one holding the name.
-        if text.0.as_str().is_empty() {
-            return Ok(());
+        // ICU4X can leave an empty field before falling back to a GMT offset.
+        let value = text.0.into_string();
+        if !value.is_empty() {
+            self.0.push(FormatPart {
+                part_type: part.value,
+                value,
+            });
         }
-        self.0.push(FormatPart {
-            part_type: part.value,
-            value: text.0.into_string(),
-        });
         Ok(())
     }
 }
