@@ -1218,3 +1218,49 @@ theme
     assert!(import.ops.is_empty(), "{:?}", import.ops);
     assert!(import.unmapped.is_empty(), "{:?}", import.unmapped);
 }
+
+#[test]
+fn a_curve_and_its_lossy_export_round_trip_against_each_other() {
+    let curve = "CUBIC-BEZIER(0.2, 0, 0, 1)";
+    let src =
+        format!("forma motion\n\ntheme\n  easing.out = {curve}\n  easing.copy = easing.out\n");
+    let (text, mut doc) = exported(&src);
+    let mut old = doc.clone();
+    for mode in ["light", "dark"] {
+        for name in ["out", "copy"] {
+            let token = &mut context(&mut old, mode)["easing"][name];
+            token["$value"] = serde_json::json!([0, 0, 1, 1]);
+            token["$extensions"]["exact"]["lossy"] = curve.into();
+        }
+    }
+    let saved = old.to_string();
+    for (incoming, baseline) in [(&saved, &text), (&text, &saved)] {
+        let import = reimport(incoming, std::slice::from_ref(baseline), &src, &vocab()).unwrap();
+        assert!(
+            import.ops.is_empty() && import.unmapped.is_empty(),
+            "{import:?}"
+        );
+    }
+
+    // A deliberate edit to linear has no loss marker. Editing the fallback
+    // to another curve must also change just the edited token.
+    for (file, points, expected) in [
+        (&mut doc, [0.0, 0.0, 1.0, 1.0], "cubic-bezier(0, 0, 1, 1)"),
+        (
+            &mut old,
+            [0.3, 0.0, 0.4, 1.0],
+            "cubic-bezier(0.3, 0, 0.4, 1)",
+        ),
+    ] {
+        for mode in ["light", "dark"] {
+            context(file, mode)["easing"]["copy"]["$value"] = serde_json::json!(points);
+        }
+        let import = reimport(&file.to_string(), &[], &src, &vocab()).unwrap();
+        assert!(import.unmapped.is_empty(), "{import:?}");
+        let [Op::SetToken { name, value, .. }] = import.ops.as_slice() else {
+            panic!("{import:?}")
+        };
+        assert_eq!(name, "easing.copy");
+        assert_eq!(value, expected);
+    }
+}
