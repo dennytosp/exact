@@ -1180,3 +1180,33 @@ fn a_kept_export_still_checks_and_charges_the_current_design() {
     assert_eq!(spent, cost);
     assert!(measure_work(cost - 1, || import(kept)).0.is_err());
 }
+
+/// CSS function names ignore ASCII case, so an easing written
+/// `CUBIC-BEZIER(…)` exports its own curve, not a lossy linear one, as
+/// does an alias of it; re-imported unedited it proposes nothing.
+#[test]
+fn an_easing_function_name_in_any_case_exports_its_curve() {
+    const CASES: &str = "forma easings\n\ntheme\n  easing.lower = cubic-bezier(0.2, 0, 0, 1)\n  easing.upper = CUBIC-BEZIER(0.2, 0, 0, 1)\n  easing.mixed = Cubic-Bezier(0.2, 0, 0, 1)\n  easing.alias = easing.upper\n";
+    let (text, doc) = exported(CASES);
+    let light = tokens(&doc, "light");
+    for name in [
+        "easing.lower",
+        "easing.upper",
+        "easing.mixed",
+        "easing.alias",
+    ] {
+        let token = &light.iter().find(|(n, _)| n == name).unwrap().1;
+        assert_eq!(token["$type"], "cubicBezier", "{name}");
+        assert_eq!(
+            token["$value"],
+            serde_json::json!([0.2, 0.0, 0.0, 1.0]),
+            "{name}"
+        );
+        assert!(
+            token["$extensions"]["exact"]["lossy"].is_null(),
+            "{name}: {token}"
+        );
+    }
+    let import = reimport(&text, std::slice::from_ref(&text), CASES, &vocab()).unwrap();
+    assert!(import.ops.is_empty(), "{:?}", import.ops);
+}

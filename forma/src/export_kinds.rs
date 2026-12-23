@@ -112,9 +112,12 @@ fn keyword_curve(e: &str) -> Option<[f64; 4]> {
     })
 }
 
-/// A `cubic-bezier(…)`'s four numbers.
+/// A `cubic-bezier(…)`'s four numbers; CSS function names ignore ASCII case.
 fn bezier(e: &str) -> Option<[f64; 4]> {
-    let inner = e.trim().strip_prefix("cubic-bezier(")?.strip_suffix(')')?;
+    let (name, rest) = e.trim().split_once('(')?;
+    let inner = rest
+        .strip_suffix(')')
+        .filter(|_| name.eq_ignore_ascii_case("cubic-bezier"))?;
     let mut parts = inner.split(',');
     let a = exact_num::parse_f64(parts.next()?.trim()).ok()?;
     let b = exact_num::parse_f64(parts.next()?.trim()).ok()?;
