@@ -1,7 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use exact_layout::{resolve_nonneg_edges as padding_edges, *};
+use exact_layout::*;
 
 pub(crate) type U = LayoutUnit;
 pub(crate) const Z: U = U::ZERO;
@@ -26,6 +26,18 @@ pub(crate) fn block_margins(
         return Ok(LayoutSides::default());
     }
     resolve_margins(style, basis, calc).map(physical_sides)
+}
+/// Used padding. It is never negative, even from `calc()` (CSS Values 4 §10.12, LLP 1186.000).
+#[inline]
+pub(crate) fn padding_sides(
+    style: &BoxStyle,
+    basis: Option<U>,
+    calc: &CalcTable,
+) -> Result<LayoutSides, UnitDiagnostic> {
+    if all_zero_edges(&style.padding) {
+        return Ok(LayoutSides::default());
+    }
+    resolve_nonneg_edges(&style.padding, basis, calc).map(physical_sides)
 }
 /// The distance from the container's start edge to a horizontal ltr box: its start
 /// margin, or its automatic margins' share of the room it leaves (CSS 2 §10.3.3).
@@ -313,9 +325,7 @@ impl Metrics {
         let mut edges = [start.x + brd[0][1], start.y + brd[1][1]];
         let mut padding = LayoutSides::default();
         if !all_zero_edges(&s.padding) {
-            // Padding is never negative, even from `calc()` (CSS Values 4 §10.12,
-            // LLP 1186.000), as in the flex, grid and leaf paths; margins keep `sides`.
-            padding = physical_sides(padding_edges(&s.padding, sp.padding_basis(), calc)?);
+            padding = padding_sides(s, sp.padding_basis(), calc)?;
             let pad = crate::logical::physical_axis_sides(s.writing, padding);
             start = point(pad[0][0] + brd[0][0], pad[1][0] + brd[1][0]);
             edges = [

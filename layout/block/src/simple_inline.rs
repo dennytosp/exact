@@ -9,7 +9,7 @@ use super::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use exact_layout::{resolve_nonneg_edges as padding_edges, *};
+use exact_layout::*;
 use patch::try_patch_prev_block;
 
 const MAX_BLOCK_INLINE_DEPTH: u8 = 12;
@@ -695,7 +695,7 @@ fn solve_childless(
     let mut child = ChildSummary::default();
     let padding;
     if cinfo.has_leaf {
-        padding = physical_sides(padding_edges(&cs.padding, space.padding_basis(), calc).ok()?);
+        padding = padding_sides(cs, space.padding_basis(), calc).ok()?;
         let inset = cs.padding_edge_inset();
         let edges = [
             padding.left + padding.right + inset.left + inset.right,
