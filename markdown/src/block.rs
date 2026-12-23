@@ -558,7 +558,17 @@ fn blocks(source: &str, lines: &[Line]) -> Vec<Block> {
             put_marker(&mut block.markers, item);
             block.content.push(base + marker..end);
             open = true;
-        } else if let Some(m) = maybe_marked.then(|| list_marker(rest, offset)).flatten() {
+        } else if let Some(m) = maybe_marked
+            .then(|| list_marker(rest, offset))
+            .flatten()
+            // An item interrupts a paragraph only with text and, if ordered,
+            // the number 1 (CommonMark 0.31.2 §5.2); otherwise the line goes on.
+            .filter(|m| {
+                let paragraph = blocks.last().filter(|b| open && b.quote == quote);
+                !paragraph.is_some_and(|b| b.kind == BlockKind::Body)
+                    || m.number.is_none_or(|n| n == 1) && !rest[m.content..].trim().is_empty()
+            })
+        {
             block.depth = (m.columns / 2).min(u8::MAX as usize) as u8;
             match (&m.task, m.number) {
                 (Some((task, checked)), _) => {

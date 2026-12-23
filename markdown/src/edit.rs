@@ -810,7 +810,12 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
             && b.range.start <= sel.start
             && sel.start <= b.range.end
     });
-    let p = prefix(source, &line);
+    let mut p = prefix(source, &line);
+    // A marker on a paragraph's later line is its text (CommonMark 0.31.2 §5.2).
+    let later = |b: &&block::Block| b.range.start < line.start && line.start <= b.range.end;
+    if (analysis.blocks.iter().find(later)).is_some_and(|b| b.kind == BlockKind::Body) {
+        (p.kind, p.content) = (None, p.marker);
+    }
     let block = p.kind.is_some() || p.quoted;
     let prose = |at| match analysis
         .blocks

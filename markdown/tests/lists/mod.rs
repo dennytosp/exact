@@ -34,3 +34,56 @@ fn spaces_and_tabs_after_a_list_marker_are_not_text() {
         assert_eq!(drawn, text, "{source:?}");
     }
 }
+
+/// An item interrupts a paragraph only if it has text and, when ordered,
+/// starts at 1 (CommonMark 0.31.2 §5.2, example 304). Otherwise the line goes
+/// on with the paragraph, and Return at its end starts a plain line.
+#[test]
+fn only_an_item_with_text_numbered_one_interrupts_a_paragraph() {
+    use ParagraphKind::{Body, Bullet, Heading, Ordered, Task};
+    let kinds = |source: &str| -> Vec<ParagraphKind> {
+        style(source, None)
+            .paragraphs
+            .into_iter()
+            .map(|p| p.kind)
+            .collect()
+    };
+    for source in [
+        "The number of windows in my house is\n14.  The number of doors is 6.",
+        "Released in\n2024. It was great.",
+        "foo\n2) bar",
+        "foo\n0. bar",
+        "foo\n   2. bar",
+        "foo\n14.",
+        "foo\n2. [x] done",
+        "foo\n*",
+        "foo\n* ",
+        "foo\n-",
+        "> foo\n> 2. bar",
+    ] {
+        assert_eq!(kinds(source), [Body], "{source:?}");
+    }
+    for (source, want) in [
+        ("foo\n1. bar", [Body, Ordered]),
+        ("foo\n1) bar", [Body, Ordered]),
+        ("foo\n- bar", [Body, Bullet]),
+        ("foo\n- [ ] task", [Body, Task(false)]),
+        ("> foo\n2. bar", [Body, Ordered]),
+        ("- a\nb\n3. c", [Bullet, Ordered]),
+        ("1. a\nb\n7. c", [Ordered, Ordered]),
+        ("foo\n\n2. bar", [Body, Ordered]),
+        ("# h\n2. x", [Heading(1), Ordered]),
+    ] {
+        assert_eq!(kinds(source), want, "{source:?}");
+    }
+    let released = "Released in\n2024. It was great.";
+    assert_eq!(
+        run(&format!("{released}|"), Command::Newline),
+        format!("{released}\n|")
+    );
+    assert_eq!(
+        run("> foo\n> 2. bar|", Command::Newline),
+        "> foo\n> 2. bar\n> |"
+    );
+    assert_eq!(run("foo\n1. bar|", Command::Newline), "foo\n1. bar\n2. |");
+}
