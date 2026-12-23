@@ -341,7 +341,8 @@ pub(super) fn function_key(
             // bound.
             let is_hwb = space == LegacySpace::Hwb;
             let fast = matches!(c, [Arg::Num(_) | Arg::Angle(_), Arg::Pct(_), Arg::Pct(_)])
-                && !matches!(alpha.map(component), Some(Some(Arg::Pct(_) | Arg::None)));
+                && !alpha_missing
+                && !alpha.is_some_and(|a| a.ends_with('%'));
             let top = if is_hwb || !(legacy || fast && !computed) {
                 f64::INFINITY
             } else {

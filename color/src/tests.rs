@@ -833,7 +833,7 @@ fn a_missing_component_takes_the_other_colours() {
 }
 
 /// `hwb()` clamps no whiteness or blackness above 100% (CSS Color 4 §8),
-/// scaling a sum over 100% down; `hsl()` clamps. Chrome paints
+/// scaling a sum over 100% down; `hsl()` caps two literal percentages. Chrome paints
 /// `hwb(0 200% 100%)` as rgb(170, 170, 170), 200 / 300.
 #[test]
 fn hwb_whiteness_and_blackness_are_not_clamped_above_100() {
@@ -1029,6 +1029,11 @@ fn an_hsl_percentage_over_100_reads_back_as_the_same_color() {
             "hsl(120 120% 30% / none)",
             [0, 168, 0],
             "hsl(120 120 30 / none)",
+        ),
+        (
+            "hsl(120 120% 30% / 50%)",
+            [0, 168, 0],
+            "hsl(120 120 30 / 0.5)",
         ),
         ("hsl(17.2 125 50)", [255, 60, 0], "hsl(17.2 125 50)"),
         ("hsl(120 200 -20)", [0, 0, 0], "hsl(120 200 0)"),
