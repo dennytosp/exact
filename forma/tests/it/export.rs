@@ -1181,32 +1181,40 @@ fn a_kept_export_still_checks_and_charges_the_current_design() {
     assert!(measure_work(cost - 1, || import(kept)).0.is_err());
 }
 
-/// CSS function names ignore ASCII case, so an easing written
-/// `CUBIC-BEZIER(…)` exports its own curve, not a lossy linear one, as
-/// does an alias of it; re-imported unedited it proposes nothing.
 #[test]
 fn an_easing_function_name_in_any_case_exports_its_curve() {
-    const CASES: &str = "forma easings\n\ntheme\n  easing.lower = cubic-bezier(0.2, 0, 0, 1)\n  easing.upper = CUBIC-BEZIER(0.2, 0, 0, 1)\n  easing.mixed = Cubic-Bezier(0.2, 0, 0, 1)\n  easing.alias = easing.upper\n";
+    const CASES: &str = "forma easings
+
+theme
+  easing.lower = cubic-bezier(0.2, 0, 0, 1)
+  easing.upper = CUBIC-BEZIER(0.2, 0, 0, 1)
+  easing.mixed = Cubic-Bezier(0.2, 0, 0, 1)
+  easing.alias = easing.upper
+  easing.stops = LINEAR(0, 0.1, 0.7, 1)
+";
     let (text, doc) = exported(CASES);
-    let light = tokens(&doc, "light");
-    for name in [
-        "easing.lower",
-        "easing.upper",
-        "easing.mixed",
-        "easing.alias",
-    ] {
-        let token = &light.iter().find(|(n, _)| n == name).unwrap().1;
-        assert_eq!(token["$type"], "cubicBezier", "{name}");
+    let curve = serde_json::json!([0.2, 0.0, 0.0, 1.0]);
+    let linear = serde_json::json!([0.0, 0.0, 1.0, 1.0]);
+    for mode in ["light", "dark"] {
+        let easing = &doc["modifiers"]["mode"]["contexts"][mode][0]["easing"];
+        for name in ["lower", "upper", "mixed", "alias"] {
+            let token = &easing[name];
+            assert_eq!(token["$type"], "cubicBezier", "{mode} {name}");
+            assert_eq!(token["$value"], curve, "{mode} {name}");
+            assert!(
+                token["$extensions"]["exact"].get("lossy").is_none(),
+                "{mode} {name} {token}"
+            );
+        }
+        // Four numbers in linear() describe stops, so DTCG needs the fallback.
+        let stops = &easing["stops"];
+        assert_eq!(stops["$value"], linear, "{mode} {stops}");
         assert_eq!(
-            token["$value"],
-            serde_json::json!([0.2, 0.0, 0.0, 1.0]),
-            "{name}"
-        );
-        assert!(
-            token["$extensions"]["exact"]["lossy"].is_null(),
-            "{name}: {token}"
+            stops["$extensions"]["exact"]["lossy"],
+            "LINEAR(0, 0.1, 0.7, 1)"
         );
     }
     let import = reimport(&text, std::slice::from_ref(&text), CASES, &vocab()).unwrap();
     assert!(import.ops.is_empty(), "{:?}", import.ops);
+    assert!(import.unmapped.is_empty(), "{:?}", import.unmapped);
 }
