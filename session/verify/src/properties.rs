@@ -288,9 +288,9 @@ fn eval_literal(expr: &Expr) -> Result<Val, String> {
         Expr::Bool(b, _) => Ok(Val::Bool(*b)),
         Expr::Str(s, _) => Ok(Val::Str(s.clone())),
         Expr::None(_) => Ok(Val::None),
-        Expr::EnumVariant { enum_name, variant, .. } => {
-            Ok(Val::Str(format!("{enum_name}.{variant}")))
-        }
+        // The walk holds an enum in the engine's stored form, which no text
+        // spelling of the variant equals: say unknown, never a wrong verdict.
+        Expr::EnumVariant { .. } => Err("an enum value, which properties do not compare".into()),
         Expr::Unary(UnOp::Neg, x, _) => match eval_literal(x)? {
             Val::Num(n) => Ok(Val::Num(-n)),
             _ => Err("non-numeric literal".into()),
@@ -348,9 +348,7 @@ fn eval_expr(
         Expr::Bool(b, _) => Ok(Val::Bool(*b)),
         Expr::Str(s, _) => Ok(Val::Str(s.clone())),
         Expr::None(_) => Ok(Val::None),
-        Expr::EnumVariant { enum_name, variant, .. } => {
-            Ok(Val::Str(format!("{enum_name}.{variant}")))
-        }
+        Expr::EnumVariant { .. } => Err("an enum value, which properties do not compare".into()),
         Expr::Typed(inner, ..) => eval_expr(inner, comp, env, old, depth + 1),
         Expr::Ident(name, _) => {
             if let Some(v) = env.get(name) {
