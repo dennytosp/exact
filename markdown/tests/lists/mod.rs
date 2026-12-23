@@ -35,11 +35,11 @@ fn spaces_and_tabs_after_a_list_marker_are_not_text() {
     }
 }
 
-/// An item interrupts a paragraph only if it has text and, when ordered,
-/// starts at 1 (CommonMark 0.31.2 §5.2, example 304). Otherwise the line goes
-/// on with the paragraph, and Return at its end starts a plain line.
+/// A bare marker, or a number other than 1, on a paragraph's later line goes on
+/// with the paragraph (CommonMark 0.31.2 §5.2, example 304). Return after such a
+/// number starts a plain line. Return after a marker alone takes it back.
 #[test]
-fn only_an_item_with_text_numbered_one_interrupts_a_paragraph() {
+fn only_an_item_numbered_one_interrupts_a_paragraph() {
     use ParagraphKind::{Body, Bullet, Heading, Ordered, Task};
     let kinds = |source: &str| -> Vec<ParagraphKind> {
         style(source, None)
@@ -55,9 +55,10 @@ fn only_an_item_with_text_numbered_one_interrupts_a_paragraph() {
         "foo\n0. bar",
         "foo\n   2. bar",
         "foo\n14.",
+        "foo\n14. ",
         "foo\n2. [x] done",
+        "foo\n1.",
         "foo\n*",
-        "foo\n* ",
         "foo\n-",
         "> foo\n> 2. bar",
     ] {
@@ -69,6 +70,8 @@ fn only_an_item_with_text_numbered_one_interrupts_a_paragraph() {
         ("foo\n- bar", [Body, Bullet]),
         ("foo\n- [ ] task", [Body, Task(false)]),
         ("foo\n- [ ] ", [Body, Task(false)]),
+        ("foo\n1. ", [Body, Ordered]),
+        ("foo\n* ", [Body, Bullet]),
         ("> foo\n2. bar", [Body, Ordered]),
         ("- a\nb\n3. c", [Bullet, Ordered]),
         ("1. a\nb\n7. c", [Ordered, Ordered]),
@@ -87,7 +90,18 @@ fn only_an_item_with_text_numbered_one_interrupts_a_paragraph() {
         "> foo\n> 2. bar\n> |"
     );
     assert_eq!(run("foo\n1. bar|", Command::Newline), "foo\n1. bar\n2. |");
-    // Return and the same command still take back a marker without text.
+    // A new empty first item leaves the rest of the list a list.
+    let empty = run("foo\n1. |bar\n2. baz", Command::Newline);
+    assert_eq!(empty, "foo\n1. \n2. |bar\n3. baz");
+    let after = kinds(&empty.replace('|', ""));
+    assert_eq!(after, [Body, Ordered, Ordered, Ordered]);
+    // Counting on from a new item stops at a paragraph.
+    assert_eq!(
+        run("1. a|\n   # b\n   foo\n2024. It was", Command::Newline),
+        "1. a\n2. |\n   # b\n   foo\n2024. It was"
+    );
+    // Return and the same command take back a marker without text.
+    assert_eq!(run("foo\n-|", Command::Newline), "foo\n|");
     assert_eq!(run("foo\n- |", Command::Newline), "foo\n|");
     assert_eq!(run("foo\n- |", Command::Bullet), "foo\n|");
     assert_eq!(run("foo\n- [ ] |", Command::Newline), "foo\n|");

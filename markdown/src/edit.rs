@@ -199,15 +199,21 @@ fn prefix(source: &str, line: &B) -> Prefix {
     p
 }
 
+/// The block that a line starting at `at` goes on with, if it starts none.
+fn continued(blocks: &[block::Block], at: usize) -> Option<&BlockKind> {
+    let above = blocks.partition_point(|b| b.range.start < at);
+    let b = blocks[..above].last()?;
+    (at <= b.range.end).then_some(&b.kind)
+}
+
 /// A line's prefix where the line stands. On a paragraph's later line a number
-/// other than 1 is text (CommonMark 0.31.2 §5.2). An empty marker there still
+/// other than 1 is text (CommonMark 0.31.2 §5.2). A bare marker there still
 /// counts as one, so that Return or the same command takes it back.
 fn prefix_in(source: &str, line: &B, blocks: &[block::Block]) -> Prefix {
     let mut p = prefix(source, line);
-    let later = |b: &&block::Block| b.range.start < line.start && line.start <= b.range.end;
     if p.kind == Some(BlockKind::Ordered)
         && p.number != 1
-        && (blocks.iter().find(later)).is_some_and(|b| b.kind == BlockKind::Body)
+        && continued(blocks, line.start) == Some(&BlockKind::Body)
     {
         (p.kind, p.content) = (None, p.marker);
     }
@@ -918,24 +924,16 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
     let mut draft = plain(format!("\n{lead}{marker}"));
     if p.kind == Some(BlockKind::Ordered) {
         let (mut at, mut number) = (lines.end(sel.end), p.number + 2);
-        let continued = |at: usize| {
-            let above = analysis.blocks.partition_point(|b| b.range.start < at);
-            above > 0 && {
-                let b = &analysis.blocks[above - 1];
-                at <= b.range.end
-                    && matches!(
-                        b.kind,
-                        BlockKind::Bullet | BlockKind::Ordered | BlockKind::Task(_)
-                    )
-            }
-        };
         while at < source.len() {
             let next = at + 1..lines.end(at + 1);
-            if continued(next.start) {
+            if matches!(
+                continued(&analysis.blocks, next.start),
+                Some(BlockKind::Bullet | BlockKind::Ordered | BlockKind::Task(_))
+            ) {
                 at = next.end;
                 continue;
             }
-            let q = prefix(source, &next);
+            let q = prefix_in(source, &next, &analysis.blocks);
             if source[next.clone()].trim().is_empty()
                 || q.marker - next.start < p.marker - line.start
             {

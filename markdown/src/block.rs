@@ -561,14 +561,13 @@ fn blocks(source: &str, lines: &[Line]) -> Vec<Block> {
         } else if let Some(m) = maybe_marked
             .then(|| list_marker(rest, offset))
             .flatten()
-            // An item interrupts a paragraph only with text and, if ordered,
-            // the number 1 (CommonMark 0.31.2 §5.2); otherwise the line goes on.
-            // A task's brackets are text to CommonMark.
+            // On a paragraph's later line, a bare marker or a number other than
+            // 1 is text (CommonMark 0.31.2 §5.2). So is an empty item there, but
+            // a marker with a space after it is one that an editor is filling in.
             .filter(|m| {
                 let paragraph = blocks.last().filter(|b| open && b.quote == quote);
-                let text = m.task.is_some() || !rest[m.content..].trim().is_empty();
                 !paragraph.is_some_and(|b| b.kind == BlockKind::Body)
-                    || m.number.is_none_or(|n| n == 1) && text
+                    || m.number.is_none_or(|n| n == 1) && m.symbol.end < rest.len()
             })
         {
             block.depth = (m.columns / 2).min(u8::MAX as usize) as u8;
