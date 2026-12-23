@@ -199,6 +199,21 @@ fn prefix(source: &str, line: &B) -> Prefix {
     p
 }
 
+/// A line's prefix where the line stands. On a paragraph's later line a number
+/// other than 1 is text (CommonMark 0.31.2 §5.2). An empty marker there still
+/// counts as one, so that Return or the same command takes it back.
+fn prefix_in(source: &str, line: &B, blocks: &[block::Block]) -> Prefix {
+    let mut p = prefix(source, line);
+    let later = |b: &&block::Block| b.range.start < line.start && line.start <= b.range.end;
+    if p.kind == Some(BlockKind::Ordered)
+        && p.number != 1
+        && (blocks.iter().find(later)).is_some_and(|b| b.kind == BlockKind::Body)
+    {
+        (p.kind, p.content) = (None, p.marker);
+    }
+    p
+}
+
 /// The opener and closer of a code span that shows `content` as it is, with
 /// at least `ticks` backticks (LLP 1045 D2). The styler strips one space from
 /// each end of content that is not all spaces when both ends are spaces, so
@@ -266,7 +281,9 @@ fn inline(source: &str, sel: B, kind: u8, marker: &str) -> Draft {
     // Trim each selected line before joining so block prefixes stay outside.
     let mut runs = (Lines { source }).touched(&sel);
     runs.retain_mut(|line| {
-        let at = sel.start.max(prefix(source, line).content);
+        let at = sel
+            .start
+            .max(prefix_in(source, line, &analysis.blocks).content);
         let end = sel.end.min(line.end);
         if at >= end {
             return false;
@@ -468,10 +485,11 @@ fn link(source: &str, sel: B, target: &str) -> Draft {
 fn blocks(source: &str, sel: B, command: &Command) -> Draft {
     let lines = Lines { source }.touched(&sel);
     let single = lines.len() == 1;
+    let scanned = block::scan_with_selection(source, Some(&sel));
     let prefixes: Vec<Prefix> = lines
         .into_iter()
         .filter(|l| single || !source[l.clone()].trim().is_empty())
-        .map(|l| prefix(source, &l))
+        .map(|l| prefix_in(source, &l, &scanned))
         .collect();
     let same = |p: &Prefix| match (command, &p.kind) {
         (Command::Heading(n), Some(BlockKind::Heading(level))) => n == level,
@@ -810,12 +828,7 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
             && b.range.start <= sel.start
             && sel.start <= b.range.end
     });
-    let mut p = prefix(source, &line);
-    // A marker on a paragraph's later line is its text (CommonMark 0.31.2 §5.2).
-    let later = |b: &&block::Block| b.range.start < line.start && line.start <= b.range.end;
-    if (analysis.blocks.iter().find(later)).is_some_and(|b| b.kind == BlockKind::Body) {
-        (p.kind, p.content) = (None, p.marker);
-    }
+    let p = prefix_in(source, &line, &analysis.blocks);
     let block = p.kind.is_some() || p.quoted;
     let prose = |at| match analysis
         .blocks

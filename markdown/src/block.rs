@@ -563,10 +563,12 @@ fn blocks(source: &str, lines: &[Line]) -> Vec<Block> {
             .flatten()
             // An item interrupts a paragraph only with text and, if ordered,
             // the number 1 (CommonMark 0.31.2 §5.2); otherwise the line goes on.
+            // A task's brackets are text to CommonMark.
             .filter(|m| {
                 let paragraph = blocks.last().filter(|b| open && b.quote == quote);
+                let text = m.task.is_some() || !rest[m.content..].trim().is_empty();
                 !paragraph.is_some_and(|b| b.kind == BlockKind::Body)
-                    || m.number.is_none_or(|n| n == 1) && !rest[m.content..].trim().is_empty()
+                    || m.number.is_none_or(|n| n == 1) && text
             })
         {
             block.depth = (m.columns / 2).min(u8::MAX as usize) as u8;

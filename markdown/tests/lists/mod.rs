@@ -68,6 +68,7 @@ fn only_an_item_with_text_numbered_one_interrupts_a_paragraph() {
         ("foo\n1) bar", [Body, Ordered]),
         ("foo\n- bar", [Body, Bullet]),
         ("foo\n- [ ] task", [Body, Task(false)]),
+        ("foo\n- [ ] ", [Body, Task(false)]),
         ("> foo\n2. bar", [Body, Ordered]),
         ("- a\nb\n3. c", [Bullet, Ordered]),
         ("1. a\nb\n7. c", [Ordered, Ordered]),
@@ -86,4 +87,21 @@ fn only_an_item_with_text_numbered_one_interrupts_a_paragraph() {
         "> foo\n> 2. bar\n> |"
     );
     assert_eq!(run("foo\n1. bar|", Command::Newline), "foo\n1. bar\n2. |");
+    // Return and the same command still take back a marker without text.
+    assert_eq!(run("foo\n- |", Command::Newline), "foo\n|");
+    assert_eq!(run("foo\n- |", Command::Bullet), "foo\n|");
+    assert_eq!(run("foo\n- [ ] |", Command::Newline), "foo\n|");
+    // No command takes the paragraph's number for a marker.
+    assert_eq!(run("foo\n14.|", Command::Newline), "foo\n14.\n|");
+    for (command, want) in [
+        (Command::Bullet, "foo\n- 2024. It| was"),
+        (Command::Ordered, "foo\n1. 2024. It| was"),
+        (Command::Heading(2), "foo\n## 2024. It| was"),
+    ] {
+        assert_eq!(run("foo\n2024. It| was", command), want);
+    }
+    assert_eq!(
+        run("foo\n|2024. It| was", Command::Bold),
+        "foo\n**|2024. It|** was"
+    );
 }
