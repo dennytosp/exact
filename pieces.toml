@@ -1625,6 +1625,7 @@ grow = [
   [193, "A streaming chat can keep its growing last line in view while yielding to a drag or a jump and preserving the settled position across inset changes."],
   [71, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [147, "Standalone iOS apps can keep stories playing in the background and let listeners choose which videos continue while other videos pause."],
+  [8, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
 ]
 
 [[piece]]
@@ -4695,6 +4696,7 @@ grow = [
   [62, "A dialog opened by an action gives the focus back to its button, focus stays inside an open dialog, and blur leaves any control."],
   [210, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
   [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
+  [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
 ]
 
 [[piece]]
@@ -5198,6 +5200,7 @@ grow = [
   [1, "Names the watch state switch among those that a macOS build leaves off."],
   [92, "Apps can switch search scopes with a button or native selector while keeping the mounted editor and its marked text on iOS and macOS."],
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
+  [1, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
 ]
 
 [[piece]]
