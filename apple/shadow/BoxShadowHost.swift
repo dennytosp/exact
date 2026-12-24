@@ -110,8 +110,7 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     let fitted = radii.map { ($0.0 * scale, $0.1 * scale) }
     let edges = paint.map { [$0.top, $0.right, $0.bottom, $0.left].map { CGFloat(max(0, $0)) } }
     let box = fitted.flatMap { [$0.0, $0.1] } + (edges ?? [])
-    let sizeChanged = wireChanged || entry.size != frame.size
-    let geometryChanged = sizeChanged || entry.box != box
+    let geometryChanged = wireChanged || entry.size != frame.size || entry.box != box
     let (z, transform) = (targetHostLayer?.zPosition ?? 0, targetHostLayer?.transform)
     let anchor = paintLayer?.superlayer == nil ? targetView?.layer : paintLayer
 
@@ -142,10 +141,16 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       let local = CGRect(origin: .zero, size: padding.size)
       let inner = paint.map { insetRadii(radii, $0, scale) } ?? fitted
       for (layer, spec) in zip(entry.inset, entry.insetSpecs) {
-        let mounting = layer.superlayer == nil
-        if sizeChanged || mounting { layer.frame = padding }
-        if geometryChanged || mounting {
-          let mask = layer.mask as? CAShapeLayer
+        guard !padding.isEmpty else {
+          layer.removeFromSuperlayer()
+          continue
+        }
+        let mask = layer.mask as? CAShapeLayer
+        if mask?.contentsScale != hostLayer.contentsScale {
+          mask?.contentsScale = hostLayer.contentsScale
+        }
+        if geometryChanged || layer.superlayer == nil {
+          layer.frame = padding
           mask?.frame = local
           mask?.path = roundedBoxPath(0, 0, local.width, local.height, inner)
           let s = CGFloat(spec.spread)
@@ -240,7 +245,8 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
   static func insetHole(_ size: CGSize, _ inner: Radii, _ s: CGFloat) -> CGPath? {
     let b = CGRect(origin: .zero, size: size).insetBy(dx: s, dy: s)
     guard !b.isEmpty else { return nil }
-    let radii = inner.map { (spread($0.0, -s), spread($0.1, -s)) }
+    let fit = radiusScale(inner, size.width, size.height)
+    let radii = inner.map { (spread($0.0 * fit, -s), spread($0.1 * fit, -s)) }
     return roundedBoxPath(b.minX, b.minY, b.width, b.height, radii)
   }
 

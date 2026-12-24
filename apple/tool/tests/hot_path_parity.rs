@@ -521,6 +521,8 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
   paint.top_right_x = 12
   paint.bottom_right_x = 12
   paint.bottom_left_x = 12
+  (paint.top_left_y, paint.top_right_y, paint.bottom_right_y, paint.bottom_left_y) = (12, 12, 12, 12)
+  (paint.top, paint.right, paint.bottom, paint.left) = (4, 4, 4, 4)
   snap.paints[7] = paint
   snap.boxShadows[7] = ExactSceneBoxShadow(
     node: 7, wire_offset: 0, wire_count: UInt32(wire1.length))
@@ -535,6 +537,7 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
 
   let v = UIView(frame: CGRect(x: 10, y: 20, width: 200, height: 80))
   host.addSubview(v)
+  v.layer.contentsScale = 3
   host.views[7] = v
   host.syncBoxShadow(7)
   let outer0 = shadowHost.outerLayers(for: 7)[0]
@@ -545,13 +548,27 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
   require(
     inset0.shadowOffset == CGSize(width: 0, height: 2) && inset0.shadowRadius == 3,
     "late inset mount missed its offset or blur")
+  let mask = inset0.mask as? CAShapeLayer
+  require(
+    inset0.frame == CGRect(x: 4, y: 4, width: 192, height: 72) && mask?.frame == inset0.bounds,
+    "inset shadow must cover the padding box")
+  let corner = CGPoint(x: 1, y: 1)
+  require(
+    mask?.path?.contains(corner) == false && mask?.path?.contains(CGPoint(x: 3, y: 3)) == true,
+    "inset mask must use the 8px inner radius")
+  require(
+    inset0.shadowPath?.contains(CGPoint(x: 3.5, y: 3.5)) == false,
+    "a 1px inset must leave a 7px hole radius")
+  require(mask?.contentsScale == 3, "inset mask missed the display scale")
   require(abs(outer0.shadowOpacity - Float(0x80) / 255) < 0.001, "light outer opacity")
   let savedOuterPath = outer0.shadowPath!
   let savedInsetPath = inset0.shadowPath!
 
   // Translation moves the frame while preserving local shadow geometry.
   snap.nodes[7]?.y = 95
+  v.layer.contentsScale = 2
   host.syncBoxShadow(7)
+  require(mask?.contentsScale == 2, "inset mask kept the old display scale")
   require(outer0.frame.origin.y == 95, "origin move must update outer frame")
   require(
     outer0.shadowPath === savedOuterPath && inset0.shadowPath === savedInsetPath,
@@ -577,11 +594,22 @@ final class TrackCompletion: NSObject, CAAnimationDelegate {}
   require(outer0.shadowPath !== savedOuterPath, "size change must rebuild outer shadowPath")
   require(inset0.shadowPath !== savedInsetPath, "size change must rebuild inset shadowPath")
 
+  snap.paints[7]?.top = 76
+  host.syncBoxShadow(7)
+  require(inset0.superlayer == nil, "an empty padding box must cast no inset shadow")
+  snap.paints[7] = paint
+  host.syncBoxShadow(7)
+  require(inset0.superlayer === v.layer && inset0.shadowPath != nil, "inset must remount")
+
   let rounded = outer0.shadowPath!
   snap.paints[7] = nil
   host.syncBoxShadow(7)
   require(
-    inset0.cornerRadius == 0 && outer0.shadowPath !== rounded, "stale corners after paint removal")
+    inset0.frame == CGRect(x: 0, y: 0, width: 260, height: 80) && mask?.frame == inset0.bounds,
+    "removing a border at fixed size must move the inset shadow")
+  require(
+    mask?.path?.contains(corner) == true && outer0.shadowPath !== rounded,
+    "stale corners after paint removal")
 
   // Dropping the inset must also update the surviving outer shadow.
   let wire2 = makeShadowWire([

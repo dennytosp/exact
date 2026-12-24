@@ -134,12 +134,13 @@ fn shadow_geometry(host: &str, style: &str) -> String {
 fn seeded_box_shadow_corners_follow_css() {
     let host = include_str!("../../shadow/BoxShadowHost.swift");
     let style = include_str!("../../swift/Style.swift");
-    assert!(shadow_geometry(host, style).contains("box-shadow-geometry-ok"));
+    let output = shadow_geometry(host, style);
+    assert!(output.contains("box-shadow-geometry-ok"), "{output}");
     for (from, to, failure) in [
         (
             "r + s * (1 + pow(r / s - 1, 3))",
-            "r + s",
-            "square corner rounded",
+            "r == 0 ? 0 : r + s",
+            "small radius grew by the whole spread",
         ),
         (
             "fitted.map { (spread($0.0, s), spread($0.1, s)) }",
@@ -147,9 +148,14 @@ fn seeded_box_shadow_corners_follow_css() {
             "square corner rounded",
         ),
         (
-            "(spread($0.0, -s), spread($0.1, -s))",
-            "(max(0, $0.0 + s), max(0, $0.1 + s))",
+            "(spread($0.0 * fit, -s), spread($0.1 * fit, -s))",
+            "(spread($0.0 * fit, s), spread($0.1 * fit, s))",
             "hole corner",
+        ),
+        (
+            "let fit = radiusScale(inner, size.width, size.height)",
+            "let fit: CGFloat = 1",
+            "fit before spread",
         ),
     ] {
         let seeded = host.replace(from, to);

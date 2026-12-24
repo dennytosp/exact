@@ -32,6 +32,15 @@ func check(_ ok: Bool, _ message: String) {
     check(covers(hole, 9, 30) && !covers(hole, 5, 30), "hole edge")
     check(covers(hole, 11, 11) && !covers(hole, 7, 7), "hole corner")
     check(BoxShadowHost.insetHole(padding, [(0, 0), (0, 0), (0, 0), (0, 0)], 40) == nil, "full")
+    // A 100×60 box with a 10px border and 30px corners has a 20px padding radius.
+    let box = CGRect(x: 0, y: 0, width: 100, height: 60)
+    let pill = BoxShadowHost.insetHole(
+      box.insetBy(dx: 10, dy: 10).size, Array(repeating: (20, 20), count: 4), 6)
+    check(covers(pill, 11, 11) && !covers(pill, 9, 9), "14px hole radius")
+    // With only a 40px top border, fit the bottom radii to 20px before growing them by 10px.
+    let shallow = BoxShadowHost.insetHole(
+      CGSize(width: 100, height: 20), [(30, 0), (30, 0), (30, 30), (30, 30)], -10)
+    check(covers(shallow, 0, 20) && !covers(shallow, -2, 22), "fit before spread")
     print("box-shadow-geometry-ok")
   }
 }
