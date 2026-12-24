@@ -41,8 +41,29 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
         3 => {
             let mut out = String::with_capacity(text.len());
             let mut at_word = true;
-            for ch in text.chars() {
-                if ch.is_alphanumeric() {
+            let (mut chars, mut prev) = (text.chars().peekable(), '\0');
+            while let Some(ch) = chars.next() {
+                // A word goes on through `_` and its kin (UAX #29 ExtendNumLet), and
+                // across an apostrophe or middle dot between two letters (WB6, WB7).
+                let extend = matches!(ch, '_' | '\u{202f}' | '\u{203f}' | '\u{2040}' | '\u{2054}')
+                    || matches!(
+                        ch,
+                        '\u{fe33}' | '\u{fe34}' | '\u{fe4d}'..='\u{fe4f}' | '\u{ff3f}'
+                    );
+                let mid = matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{2024}' | '\u{fe52}')
+                    || matches!(
+                        ch,
+                        '\u{ff07}' | '\u{b7}' | '\u{387}' | '\u{55f}' | '\u{5f4}'
+                    )
+                    || matches!(ch, '\u{2027}' | '\u{fe13}');
+                let joins = extend
+                    || mid
+                        && prev.is_alphabetic()
+                        && chars.peek().is_some_and(|c| c.is_alphabetic());
+                prev = ch;
+                if joins {
+                    out.push(ch);
+                } else if ch.is_alphanumeric() {
                     if at_word {
                         for up in ch.to_uppercase() {
                             out.push(up);
