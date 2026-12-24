@@ -1221,7 +1221,7 @@ impl<'a> Rewriter<'a> {
         let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
         for (at, decl) in split_top(&combined, ',', 0) {
             // As `motion` reads it: each animation trimmed, then split at
-            // spaces alone.
+            // CSS white space.
             let lead = decl.len() - decl.trim_start().len();
             let tokens: Vec<(usize, &str)> = split_top(decl.trim(), ' ', at + lead)
                 .into_iter()

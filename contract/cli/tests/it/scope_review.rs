@@ -450,6 +450,46 @@ fn computed_easings_times_tabs_and_infinities_are_read_as_motion_reads_them() {
     assert!(text.contains("\"INFINITE slide__ui\""), "{text}");
 }
 
+/// An imported file's `animation` names its own keyframes after any CSS white
+/// space, as `motion` splits the value: a tab, a line break, a carriage
+/// return or a form feed between words is a space.
+#[test]
+fn keyframes_are_renamed_after_any_white_space_in_an_animation() {
+    let dir = Dir::new("rename-white-space");
+    // Contract escapes, which the string literal decodes.
+    let views: String = [
+        r"spin\t2s",
+        r"3s\nspin",
+        r"3s\u{d}\nspin",
+        r"spin\u{c}2s",
+        r"spin 1s,\tfade\t2s",
+        r"1s\t'spin'",
+    ]
+    .iter()
+    .map(|v| format!("      view animation=\"{v}\"\n"))
+    .collect();
+    dir.write(
+        "ui.contract",
+        &format!("keyframes spin\n  to opacity=0\nkeyframes fade\n  to opacity=0\ncomponent Card\n  view\n    column\n{views}"),
+    );
+    let root = dir.write(
+        "app.contract",
+        "use Card from \"./ui.contract\"\nkeyframes spin\n  to opacity=1\nkeyframes fade\n  to opacity=1\ncomponent App\n  view\n    Card()\n",
+    );
+    let text = plan(&root);
+    // The plan's debug text, which writes these characters escaped.
+    for renamed in [
+        r"spin__ui\t2s",
+        r"3s\nspin__ui",
+        r"3s\r\nspin__ui",
+        r"spin__ui\u{c}2s",
+        r"spin__ui 1s,\tfade__ui\t2s",
+        r"1s\t'spin__ui'",
+    ] {
+        assert!(text.contains(renamed), "{renamed}: {text}");
+    }
+}
+
 #[test]
 fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
     // The checker calls a program's `fn t` before the strings intrinsic

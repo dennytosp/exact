@@ -135,7 +135,8 @@ pub(super) fn literal_roles(tokens: &[(usize, &str)], hole: char) -> Vec<(bool, 
 }
 
 /// `s` split at `sep` outside parentheses, each piece with its byte offset
-/// (plus `base`), as `motion`'s `split_top_level` splits.
+/// (plus `base`), as `motion`'s `split_top_level` splits: a space matches all
+/// CSS white space (CSS Syntax 3 §4.2).
 pub(super) fn split_top(s: &str, sep: char, base: usize) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let (mut depth, mut start) = (0i32, 0);
@@ -143,7 +144,7 @@ pub(super) fn split_top(s: &str, sep: char, base: usize) -> Vec<(usize, &str)> {
         match c {
             '(' => depth += 1,
             ')' => depth -= 1,
-            c if c == sep && depth == 0 => {
+            c if depth == 0 && (c == sep || sep == ' ' && c.is_ascii_whitespace()) => {
                 out.push((base + start, &s[start..i]));
                 start = i + c.len_utf8();
             }
