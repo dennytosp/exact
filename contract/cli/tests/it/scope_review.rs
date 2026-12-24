@@ -450,24 +450,23 @@ fn computed_easings_times_tabs_and_infinities_are_read_as_motion_reads_them() {
     assert!(text.contains("\"INFINITE slide__ui\""), "{text}");
 }
 
-/// An imported file's `animation` names its own keyframes after any CSS white
-/// space, as `motion` splits the value: a tab, a line break, a carriage
-/// return or a form feed between words is a space.
 #[test]
 fn keyframes_are_renamed_after_any_white_space_in_an_animation() {
     let dir = Dir::new("rename-white-space");
-    // Contract escapes, which the string literal decodes.
-    let views: String = [
-        r"spin\t2s",
-        r"3s\nspin",
-        r"3s\u{d}\nspin",
-        r"spin\u{c}2s",
-        r"spin 1s,\tfade\t2s",
-        r"1s\t'spin'",
-    ]
-    .iter()
-    .map(|v| format!("      view animation=\"{v}\"\n"))
-    .collect();
+    // Each Contract literal and its decoded value in the plan.
+    let cases = [
+        (r"spin\t2s", "spin__ui\t2s"),
+        (r"3s\nspin", "3s\nspin__ui"),
+        (r"3s\u{d}\nspin", "3s\r\nspin__ui"),
+        (r"spin\u{c}2s", "spin__ui\u{c}2s"),
+        (r"spin 1s,\tfade\t2s", "spin__ui 1s,\tfade__ui\t2s"),
+        (r"1s\t'spin'", "1s\t'spin__ui'"),
+        (r"steps(2,\tend)\u{d}spin 1s", "steps(2,\tend)\rspin__ui 1s"),
+    ];
+    let views: String = cases
+        .iter()
+        .map(|(value, _)| format!("      view animation=\"{value}\"\n"))
+        .collect();
     dir.write(
         "ui.contract",
         &format!("keyframes spin\n  to opacity=0\nkeyframes fade\n  to opacity=0\ncomponent Card\n  view\n    column\n{views}"),
@@ -476,17 +475,13 @@ fn keyframes_are_renamed_after_any_white_space_in_an_animation() {
         "app.contract",
         "use Card from \"./ui.contract\"\nkeyframes spin\n  to opacity=1\nkeyframes fade\n  to opacity=1\ncomponent App\n  view\n    Card()\n",
     );
-    let text = plan(&root);
-    // The plan's debug text, which writes these characters escaped.
-    for renamed in [
-        r"spin__ui\t2s",
-        r"3s\nspin__ui",
-        r"3s\r\nspin__ui",
-        r"spin__ui\u{c}2s",
-        r"spin__ui 1s,\tfade__ui\t2s",
-        r"1s\t'spin__ui'",
-    ] {
-        assert!(text.contains(renamed), "{renamed}: {text}");
+    let plan = contract::compile_path(&root).unwrap();
+    for (value, renamed) in cases {
+        assert!(
+            plan.strings.iter().any(|s| s == renamed),
+            "{value} should become {renamed:?} in {:?}",
+            plan.strings
+        );
     }
 }
 
