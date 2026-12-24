@@ -13,7 +13,7 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     var wire: String?
     var outerSpecs = [ShadowLayer](), insetSpecs = [ShadowLayer]()
     var size = CGSize(width: -1, height: -1)
-    var baseCorner: CGFloat = -1
+    var box = [CGFloat]()
 
     @MainActor mutating func paint(for view: UIView, wireChanged: Bool = false) {
       let isDark = view.traitCollection.userInterfaceStyle == .dark
@@ -75,8 +75,8 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
           let layer = CALayer()
           suppressLayerActions(layer)
           if inset {
-            layer.masksToBounds = true
-            layer.cornerCurve = .continuous
+            layer.mask = CAShapeLayer()
+            suppressLayerActions(layer.mask!)
           } else if let owner = targetHostLayer {
             layer.opacity = owner.opacity
             inheritShadowKeyframes(owner, layer)
@@ -103,12 +103,15 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       entry.unregister = observed.map { observeAppearance(of: $0, id: id) }
     }
     let paint: ExactScenePaint? = snapshot.row(id, .paint)
-    let baseCorner =
-      paint.map {
-        CGFloat(max(0, $0.top_left_x, $0.top_right_x, $0.bottom_right_x, $0.bottom_left_x))
-      } ?? 0
+    let (w, h) = (frame.width, frame.height)
+    // CSS Backgrounds 3 §5.5 and §7.1.1: fit the radii to the border box, then spread each one.
+    let radii = paint.map(paintRadii) ?? Array(repeating: (0, 0), count: 4)
+    let scale = radiusScale(radii, w, h)
+    let fitted = radii.map { ($0.0 * scale, $0.1 * scale) }
+    let edges = paint.map { [$0.top, $0.right, $0.bottom, $0.left].map { CGFloat(max(0, $0)) } }
+    let box = fitted.flatMap { [$0.0, $0.1] } + (edges ?? [])
     let sizeChanged = wireChanged || entry.size != frame.size
-    let geometryChanged = sizeChanged || entry.baseCorner != baseCorner
+    let geometryChanged = sizeChanged || entry.box != box
     let (z, transform) = (targetHostLayer?.zPosition ?? 0, targetHostLayer?.transform)
     let anchor = paintLayer?.superlayer == nil ? targetView?.layer : paintLayer
 
@@ -120,13 +123,7 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       }
       if layer.zPosition != z { layer.zPosition = z }
       if geometryChanged {
-        let spread = CGFloat(spec.spread)
-        let shadowBounds = CGRect(origin: .zero, size: frame.size).insetBy(dx: -spread, dy: -spread)
-        let corner = Self.clampedCorner(baseCorner, shadowBounds.size, spread)
-        layer.shadowPath =
-          corner <= 0 && shadowBounds.width > 0 && shadowBounds.height > 0
-          ? CGPath(rect: shadowBounds, transform: nil)
-          : UIBezierPath(roundedRect: shadowBounds, cornerRadius: corner).cgPath
+        layer.shadowPath = Self.outerPath(frame.size, fitted, CGFloat(spec.spread))
       }
       if let anchor, let parent = anchor.superlayer {
         session.placeLayer(layer, below: anchor, in: parent)
@@ -139,24 +136,26 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     if let hostLayer = groupedPaint(session, id) ? session.layers[id] : targetHostLayer,
       !entry.insetSpecs.isEmpty
     {
-      let localBounds = CGRect(origin: .zero, size: frame.size)
-      let clampedBase = Self.clampedCorner(baseCorner, localBounds.size, 0)
+      // An inset shadow lies inside the padding box, under the border.
+      let (t, r, b, l) = edges.map { ($0[0], $0[1], $0[2], $0[3]) } ?? (0, 0, 0, 0)
+      let padding = CGRect(x: l, y: t, width: max(0, w - l - r), height: max(0, h - t - b))
+      let local = CGRect(origin: .zero, size: padding.size)
+      let inner = paint.map { insetRadii(radii, $0, scale) } ?? fitted
       for (layer, spec) in zip(entry.inset, entry.insetSpecs) {
         let mounting = layer.superlayer == nil
-        if sizeChanged || mounting { layer.frame = localBounds }
+        if sizeChanged || mounting { layer.frame = padding }
         if geometryChanged || mounting {
-          layer.cornerRadius = clampedBase
-          let spread = CGFloat(spec.spread)
-          let pad = max(CGFloat(spec.blur) * 2 + abs(spread) + 16, 32)
-          let outerRect = localBounds.insetBy(
+          let mask = layer.mask as? CAShapeLayer
+          mask?.frame = local
+          mask?.path = roundedBoxPath(0, 0, local.width, local.height, inner)
+          let s = CGFloat(spec.spread)
+          let pad = max(CGFloat(spec.blur) * 2 + abs(s) + 16, 32)
+          let outerRect = local.insetBy(
             dx: -pad - abs(CGFloat(spec.offsetX)), dy: -pad - abs(CGFloat(spec.offsetY)))
-          let cutoutRect = localBounds.insetBy(dx: spread, dy: spread)
           // Only cast the shadow: Core Animation uses nonzero winding for shadowPath.
           let path = UIBezierPath(rect: outerRect)
-          if !cutoutRect.isEmpty {
-            let corner = max(
-              0, min(clampedBase - spread, min(cutoutRect.width, cutoutRect.height) * 0.5))
-            path.append(UIBezierPath(roundedRect: cutoutRect, cornerRadius: corner).reversing())
+          if let hole = Self.insetHole(local.size, inner, s) {
+            path.append(UIBezierPath(cgPath: hole).reversing())
           }
           layer.shadowPath = path.cgPath
         }
@@ -166,7 +165,7 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       for l in entry.inset { l.removeFromSuperlayer() }
     }
 
-    (entry.size, entry.baseCorner) = (frame.size, baseCorner)
+    (entry.size, entry.box) = (frame.size, box)
     entries[id] = entry
   }
 
@@ -231,8 +230,24 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     }
   }
 
-  private static func clampedCorner(_ base: CGFloat, _ size: CGSize, _ spread: CGFloat) -> CGFloat {
-    base <= 0 ? 0 : min(max(0, base + spread), min(size.width, size.height) * 0.5)
+  static func outerPath(_ size: CGSize, _ fitted: Radii, _ s: CGFloat) -> CGPath {
+    let b = CGRect(origin: .zero, size: size).insetBy(dx: -s, dy: -s)
+    guard !b.isEmpty else { return CGMutablePath() }
+    let radii = fitted.map { (spread($0.0, s), spread($0.1, s)) }
+    return roundedBoxPath(b.minX, b.minY, b.width, b.height, radii)
+  }
+
+  static func insetHole(_ size: CGSize, _ inner: Radii, _ s: CGFloat) -> CGPath? {
+    let b = CGRect(origin: .zero, size: size).insetBy(dx: s, dy: s)
+    guard !b.isEmpty else { return nil }
+    let radii = inner.map { (spread($0.0, -s), spread($0.1, -s)) }
+    return roundedBoxPath(b.minX, b.minY, b.width, b.height, radii)
+  }
+
+  /// Grow a radius by a spread. A radius under a positive spread grows by the spread times
+  /// 1 + (r/s - 1)³, so a square corner stays square (CSS Backgrounds 3 §7.1.1).
+  static func spread(_ r: CGFloat, _ s: CGFloat) -> CGFloat {
+    s <= 0 || r >= s ? max(0, r + s) : r + s * (1 + pow(r / s - 1, 3))
   }
 }
 

@@ -74,3 +74,87 @@ fn ios_scale_without_translation_compiles() {
     )
     .unwrap();
 }
+
+#[cfg(target_os = "macos")]
+fn shadow_geometry(host: &str, style: &str) -> String {
+    fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+        let from = source.find(start).unwrap();
+        &source[from..from + source[from..].find(end).unwrap()]
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let helpers = [
+        between(style, "typealias Radii", "\n"),
+        between(style, "func radiusScale(", "\n}\n"),
+        between(style, "func roundedBoxPath(", "\n}\n"),
+    ];
+    let shadow = between(host, "  static func outerPath(", "\n}\n");
+    let lib = dir.path().join("Geometry.swift");
+    let text = format!(
+        "import UIKit\n{}\n{}\n}}\n{}\n}}\nenum BoxShadowHost {{\n{shadow}\n}}\n",
+        helpers[0], helpers[1], helpers[2]
+    );
+    std::fs::write(&lib, text).unwrap();
+    let sdk = String::from_utf8(
+        std::process::Command::new("xcrun")
+            .args(["--sdk", "macosx", "--show-sdk-path"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let ios = std::path::Path::new(sdk.trim()).join("System/iOSSupport");
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let bin = dir.path().join("geometry");
+    let status = std::process::Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library", "-sdk", sdk.trim(), "-target"])
+        .arg(format!("{arch}-apple-ios17.0-macabi"))
+        .arg("-Fsystem")
+        .arg(ios.join("System/Library/Frameworks"))
+        .arg("-L")
+        .arg(ios.join("usr/lib"))
+        .arg(&lib)
+        .arg(exact_apple_tool::root().join("apple/tool/tests/BoxShadowGeometry.swift"))
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let out = std::process::Command::new(bin).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Each corner keeps its own radius, spread tapers small radii, and an inset leaves the
+/// padding box shrunk by its spread (CSS Backgrounds 3 §7.1.1, LLP 1258.003 D2).
+#[cfg(target_os = "macos")]
+#[test]
+fn seeded_box_shadow_corners_follow_css() {
+    let host = include_str!("../../shadow/BoxShadowHost.swift");
+    let style = include_str!("../../swift/Style.swift");
+    assert!(shadow_geometry(host, style).contains("box-shadow-geometry-ok"));
+    for (from, to, failure) in [
+        (
+            "r + s * (1 + pow(r / s - 1, 3))",
+            "r + s",
+            "square corner rounded",
+        ),
+        (
+            "fitted.map { (spread($0.0, s), spread($0.1, s)) }",
+            "fitted.map { _ in (fitted.map(\\.0).max()! + s, fitted.map(\\.0).max()! + s) }",
+            "square corner rounded",
+        ),
+        (
+            "(spread($0.0, -s), spread($0.1, -s))",
+            "(max(0, $0.0 + s), max(0, $0.1 + s))",
+            "hole corner",
+        ),
+    ] {
+        let seeded = host.replace(from, to);
+        assert_ne!(seeded, host, "{from}");
+        let out = shadow_geometry(&seeded, style);
+        assert!(out.contains(failure), "{from}: {out}");
+    }
+}
