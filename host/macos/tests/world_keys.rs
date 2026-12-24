@@ -1,5 +1,6 @@
 //! AppKit modifier and keypad keys reach an embedded world by their W3C codes.
 #![cfg(target_os = "macos")]
+use exact_macos::build::{emit_links, SelectedPlan};
 use std::{fs, process::Command};
 
 fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
@@ -30,7 +31,28 @@ fn world_keys_name_modifiers_and_the_keypad() {
         compiler.arg(path);
     };
     add("main", include_str!("WorldKeys.swift"));
-    add("MacWorldView", &source);
+    let mut plan = SelectedPlan::default();
+    plan.worlds = true;
+    let links = emit_links(&plan).1;
+    let forward = between(
+        &links,
+        "@MainActor func forwardMacWorldKey",
+        "\n@MainActor func macWorldsMounted",
+    );
+    let responder = between(
+        world,
+        "  override func keyUp",
+        "\n  private func postPointer",
+    );
+    let send = between(world, "  func sendKeyEvent", "\n  func drainOutputs");
+    let session = &world[world.find("extension SessionView").unwrap()..];
+    add(
+        "MacWorldView",
+        &format!(
+            "import AppKit\n{table}\nfinal class MacWorldView: RecordingWorld {{\n\
+             {responder}\n{send}}}\n{session}\n{forward}"
+        ),
+    );
     for (name, from, to) in [
         ("DigitRow", "\"Numpad\\(i)\"", "\"Digit\\(i)\""),
         ("HeldSide", "flags.rawValue & bit != 0", "true"),

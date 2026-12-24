@@ -263,6 +263,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
   }
 
   private func removeLifecycleObservers() {
+    heldModifiers = 0
     for (center, token) in observers { center.removeObserver(token) }
     observers.removeAll(keepingCapacity: true)
   }
@@ -287,6 +288,7 @@ final class MacWorldView: NSView, WorldGamepadHost {
     on(NSWindow.didDeminiaturizeNotification, window) { $0.setSuspended(false) }
     on(NSWindow.didChangeOcclusionStateNotification, window) { $0.setVisible($0.windowVisible) }
     on(NSWindow.didResignKeyNotification, window) {
+      $0.heldModifiers = 0
       if let h = $0.handle { _ = exact_world_set_focus(h, false) }
       $0.gamepads.input?.setActive(false, running: $0.visible && !$0.suspended)
     }
@@ -342,6 +344,10 @@ final class MacWorldView: NSView, WorldGamepadHost {
   override func keyUp(with event: NSEvent) {
     if !sendKeyEvent(event, down: false) { super.keyUp(with: event) }
   }
+
+  // A release belongs to the world that saw the press, even after a field takes focus.
+  private var heldModifiers: UInt64 = 0
+
   override func flagsChanged(with event: NSEvent) {
     if !sendKeyEvent(event, down: false) { super.flagsChanged(with: event) }
   }
@@ -356,6 +362,19 @@ final class MacWorldView: NSView, WorldGamepadHost {
     guard let handle, case (var w3cCode, let down)? = Self.worldKey(event, down: down) else {
       return false
     }
+    if event.type == .flagsChanged {
+      let key = UInt64(1) << event.keyCode
+      if down {
+        guard let window = window as? ExactWindow, let host = window.sessionView,
+          !(window.firstResponder is NSTextView), window.attachedSheet == nil,
+          host.routeSheets.front == nil, appOpenDialogsCount(host) == 0
+        else { return false }
+        heldModifiers |= key
+      } else {
+        guard heldModifiers & key != 0 else { return false }
+        heldModifiers &= ~key
+      }
+    }
     w3cCode.withUTF8 {
       exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)
     }
@@ -369,8 +388,9 @@ final class MacWorldView: NSView, WorldGamepadHost {
     let code = macKeyCodeToW3C(event.keyCode).1
     guard !code.isEmpty else { return nil }
     guard event.type == .flagsChanged else { return (code, down) }
+    guard (54...62).contains(event.keyCode) else { return nil }
     let side: [UInt] = [0x10, 0x8, 0x2, 0, 0x20, 0x1, 0x4, 0x40, 0x2000]
-    let bit = (54...62).contains(event.keyCode) ? side[Int(event.keyCode) - 54] : 0
+    let bit = side[Int(event.keyCode) - 54]
     let flags = event.modifierFlags
     return (code, bit == 0 ? flags.contains(.capsLock) : flags.rawValue & bit != 0)
   }
