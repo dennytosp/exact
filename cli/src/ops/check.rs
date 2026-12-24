@@ -734,7 +734,8 @@ fn check_stdin() -> Result<String, Outcome> {
         Outcome::refused(vec![Diagnostic::new(
             ids::CLI_ARGUMENT_MALFORMED,
             format!("cannot read stdin: {e}"),
-        )])
+        )
+        .expected("UTF-8 text of at most 16 MiB")])
     })
 }
 
