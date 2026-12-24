@@ -29,7 +29,46 @@ fn a_property_over_an_enum_is_unknown_not_a_wrong_verdict() {
     ] {
         let claim = property(name);
         assert_eq!(claim["verdict"], "unknown", "{name}: {claim}");
+        let why = claim["obligation"].as_str().unwrap_or_default();
+        assert!(why.contains("an enum value"), "{name}: {claim}");
     }
     let stored = property("toggle changes the mode");
     assert_eq!(stored["verdict"], "held", "{stored}");
+}
+
+/// The walk holds a child's states under other names than its property reads, so
+/// that property is unknown, not held on the values the states started with.
+#[test]
+fn a_property_over_a_childs_states_is_not_judged_on_their_initial_values() {
+    let app = Copy::of("tests/apps/unnamed", "child-property");
+    let source = r#"enum Mode = Light | Dark
+
+component Lamp:
+  state mode = Mode.Light
+  state other = Mode.Dark
+  state on = false
+  always "the modes differ":
+    expect mode != other
+  always "never on":
+    expect !on
+  action toggle:
+    mode = mode == Mode.Light ? Mode.Dark : Mode.Light
+    on = !on
+  view:
+    button "Toggle" press=toggle testId="toggle"
+
+component App:
+  view:
+    column:
+      Lamp()
+"#;
+    std::fs::write(app.0.join("app.contract"), source).unwrap();
+    assert_eq!(run_any(&app.0, &["check"])["exit_code"], 0);
+    let receipt = run(&app.0, &["verify", "--depth", "3"]);
+    let properties = receipt["result"]["properties"].as_array().unwrap();
+    for name in ["the modes differ", "never on"] {
+        let claim = properties.iter().find(|p| p["fact"] == name);
+        let claim = claim.unwrap_or_else(|| panic!("no {name} property: {receipt}"));
+        assert_eq!(claim["verdict"], "unknown", "{name}: {claim}");
+    }
 }
