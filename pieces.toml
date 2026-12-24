@@ -5509,6 +5509,7 @@ grow = [
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
+  [5, "A split route keeps its Mac divider when the page's direction differs from the app's: the divider takes its side from where the next column lies."],
 ]
 
 [[piece]]

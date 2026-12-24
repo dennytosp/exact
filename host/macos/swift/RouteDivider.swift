@@ -40,7 +40,12 @@ final class AppRouteDividers {
       let pane = page.convert(page.bounds, to: host)
       let placement = host.placement(entry.outlet, in: snapshot)
       let outlet = placement.parent.convert(placement.frame, to: host)
-      let rtl = host.userInterfaceLayoutDirection == .rightToLeft
+      // The engine orders columns by the page's direction, which can differ from the app's.
+      let after = host.views[next.node].flatMap {
+        $0.superview == nil ? nil : $0.convert($0.bounds, to: host)
+      }
+      let rtl =
+        after.map { $0.midX < pane.midX } ?? (host.userInterfaceLayoutDirection == .rightToLeft)
       let edge = rtl ? pane.minX : pane.maxX
       let bottom = outlet.height > 0 ? outlet.maxY : host.bounds.maxY
       guard pane.width > 0, pane.minY < bottom, edge > outlet.minX, edge < outlet.maxX else {

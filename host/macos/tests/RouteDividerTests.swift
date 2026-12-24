@@ -170,5 +170,13 @@ struct RouteDividerTests {
     host.routeRoots.entries[0].route = 2
     host.take()
     precondition(!(host.hitTest(NSPoint(x: 440, y: 200)) is MacDividers))
+    // A right-to-left page puts the list on the right while AppKit stays left to right.
+    host.routeRoots.entries = [.init(), .init(column: 1, node: 2, route: 2)]
+    host.views[1]!.frame = CGRect(x: 760, y: 0, width: 440, height: 430)
+    inner.frame = CGRect(x: 0, y: 0, width: 760, height: 430)
+    host.outlet.size.width = 1200
+    host.take()
+    let mirrored = host.hitTest(NSPoint(x: 760, y: 200)) as? MacDividers
+    precondition(mirrored?.accessibilityValue() as? CGFloat == 440, "right-to-left page")
   }
 }
