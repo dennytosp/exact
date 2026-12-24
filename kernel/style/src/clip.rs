@@ -52,10 +52,12 @@ impl ClipPath {
         let (rule, inner) = match inner.split_once(',') {
             // The fill rule is a keyword, in any case; the path data keeps its
             // case (`m` and `M` differ).
-            Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => (
-                FillRule::from_name(&rule.trim().to_ascii_lowercase())?,
-                rest.trim(),
-            ),
+            Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => {
+                let name = rule.trim();
+                let mut rules = FillRule::ALL.into_iter();
+                let rule = rules.find(|r| r.name().eq_ignore_ascii_case(name))?;
+                (rule, rest.trim())
+            }
             _ => (FillRule::Nonzero, inner),
         };
         let quote = inner.chars().next()?;
@@ -241,6 +243,10 @@ mod tests {
             ClipPath::grammar("path(evenodd, 'M0 0 L10 0 L0 10 Z')")
         );
         assert!(ClipPath::grammar("path(EVENODD, 'M0 0 L10 0 L0 10 Z')").is_some());
+        assert_eq!(
+            ClipPath::grammar("path(NonZero, 'M0 0 L10 0 L0 10 Z')"),
+            lower
+        );
         let relative = ClipPath::grammar("PATH('m5 5 l10 0 l0 10 z')").unwrap();
         assert_eq!(
             relative,
