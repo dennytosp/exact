@@ -5483,6 +5483,7 @@ grow = [
   [7, "Sets the requested weight of Mac system text between regular and bold."],
   [245, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
   [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
+  [16, "A game in a Mac app receives Shift, Control, Option, Command and Caps Lock, which AppKit reports only through flagsChanged, and the keypad, ISO and F14 to F20 keys by their own codes instead of the digit row's."],
 ]
 
 [[piece]]

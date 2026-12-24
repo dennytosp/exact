@@ -342,6 +342,9 @@ final class MacWorldView: NSView, WorldGamepadHost {
   override func keyUp(with event: NSEvent) {
     if !sendKeyEvent(event, down: false) { super.keyUp(with: event) }
   }
+  override func flagsChanged(with event: NSEvent) {
+    if !sendKeyEvent(event, down: false) { super.flagsChanged(with: event) }
+  }
 
   private func postPointer(phase: UInt8, event: NSEvent) {
     guard let handle else { return }
@@ -350,31 +353,27 @@ final class MacWorldView: NSView, WorldGamepadHost {
   }
 
   func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
-    guard let handle else { return false }
-    var w3cCode = Self.w3cCodeForKeyEvent(event)
-    guard !w3cCode.isEmpty else { return false }
+    guard let handle, case (var w3cCode, let down)? = Self.worldKey(event, down: down) else {
+      return false
+    }
     w3cCode.withUTF8 {
       exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)
     }
     return true
   }
 
-  private static let specialW3CCodes: [String: String] = [
-    " ": "Space", "\r": "Enter", "\n": "Enter", "\t": "Tab", "\u{1B}": "Escape",
-    "\u{7F}": "Backspace", "\u{F700}": "ArrowUp", "\u{F701}": "ArrowDown", "\u{F702}": "ArrowLeft",
-    "\u{F703}": "ArrowRight",
-  ]
-
-  private static func w3cCodeForKeyEvent(_ event: NSEvent) -> String {
-    let (_, mapped) = macKeyCodeToW3C(event.keyCode)
-    if !mapped.isEmpty { return mapped }
-    guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return "" }
-    if let special = specialW3CCodes[chars] { return special }
-    if chars.count == 1, let ch = chars.first, ch.isASCII {
-      if ch.isLetter { return "Key\(ch.uppercased())" }
-      if ch.isNumber { return "Digit\(ch)" }
+  /// Name a key by its physical code. AppKit reports a modifier key only through
+  /// `flagsChanged(with:)`, whose device-dependent bits (IOKit `NX_DEVICE*KEYMASK`, by key
+  /// code from 54) say whether that side is now down. Caps Lock is down while it is on.
+  static func worldKey(_ event: NSEvent, down: Bool) -> (String, Bool)? {
+    let code = macKeyCodeToW3C(event.keyCode).1
+    guard !code.isEmpty, event.type == .flagsChanged else {
+      return code.isEmpty ? nil : (code, down)
     }
-    return chars
+    let side: [UInt] = [0x10, 0x8, 0x2, 0, 0x20, 0x1, 0x4, 0x40, 0x2000]
+    let bit = (54...62).contains(event.keyCode) ? side[Int(event.keyCode) - 54] : 0
+    let flags = event.modifierFlags
+    return (code, bit == 0 ? flags.contains(.capsLock) : flags.rawValue & bit != 0)
   }
 
   func drainOutputs() {
