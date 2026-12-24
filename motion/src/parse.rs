@@ -303,8 +303,8 @@ fn linear_stops(inner: &str) -> Option<Vec<LinearStop>> {
     let mut raw_args = 0usize;
     for raw in split_top_level(inner, ',') {
         raw_args += 1;
-        let arg = raw.trim();
-        let mut fields = arg.split_whitespace();
+        // CSS white space is ASCII's: a no-break space separates nothing.
+        let mut fields = raw.split_ascii_whitespace();
         let first = fields.next()?;
         let (second, third) = (fields.next(), fields.next());
         if fields.next().is_some() {
@@ -439,6 +439,8 @@ mod tests {
             "opacity 1s linear(0, 25% 50%, 1)",
             "opacity 1s linear(0, 25% 50% 75% 0.5, 1)",
             "opacity 1s linear(0, 0.5 0.7, 1)",
+            "opacity 1s linear(0, 25%\u{a0}0.5, 1)",
+            "opacity 1s linear(0, 0.5\u{a0}25%, 1)",
         ] {
             assert!(Transitions::parse(text).is_err(), "{text}");
         }
