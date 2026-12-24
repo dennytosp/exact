@@ -13,6 +13,7 @@ const PROGRAMS: &[&str] = &[
     "routes/refused-continuation.contract",
     "timers/after-refused.contract",
     "timers/change-before-press.contract",
+    "timers/change.contract",
     "timers/gated-after.contract",
     "timers/reconnect.contract",
     "timers/remove-before-press.contract",
