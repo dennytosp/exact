@@ -412,3 +412,48 @@ fn recovery_hides_a_refused_member_only_in_its_component() {
         );
     }
 }
+
+/// A `keyframes` that lowering refuses (a row that cannot animate, a value its
+/// evaluator refuses, a value that does not fold) is still declared: its uses
+/// report nothing more than its own refusal, as for a keyframes the parser
+/// refuses, while a use of an undeclared name is still refused.
+#[test]
+fn a_keyframes_refused_in_lowering_adds_no_missing_name_at_its_uses() {
+    for (keyframes, refused) in [
+        (
+            "keyframes slide\n  from width=10\n  to width=20\n",
+            "lower-keyframe-property",
+        ),
+        (
+            "keyframes slide\n  to opacity=\"lots\"\n",
+            "lower-keyframes",
+        ),
+        ("keyframes slide\n  from opacity=half()\n", ""),
+    ] {
+        for usage in [
+            "text \"a\" animation=\"slide 1s\"",
+            "text \"a\" -exact-exit-animation=\"slide 1s both\"",
+        ] {
+            let source = format!(
+                "{keyframes}component App\n  state on = true\n  view\n    column\n      if on\n        {usage}\n"
+            );
+            let found = compile_all(&source);
+            let ids: Vec<_> = found.iter().map(|(id, _, _)| id.as_str()).collect();
+            assert!(
+                !ids.contains(&"lower-animation-name"),
+                "{source}\n{found:#?}"
+            );
+            assert!(
+                !ids.is_empty() && ids.iter().all(|id| refused.is_empty() || *id == refused),
+                "{source}\n{found:#?}"
+            );
+        }
+        let source =
+            format!("{keyframes}component App\n  view\n    text \"a\" animation=\"Missing 1s\"\n");
+        let found = compile_all(&source);
+        assert!(
+            found.iter().any(|(id, _, _)| id == "lower-animation-name"),
+            "{source}\n{found:#?}"
+        );
+    }
+}

@@ -368,6 +368,9 @@ impl Lowerer<'_> {
                 });
                 continue;
             }
+            // Declared even when refused below: a use reports nothing more than its
+            // own refusal does (as for a keyframes the parser refuses).
+            self.keyframes.insert(decl.name.clone(), Vec::new());
             let mut css = String::new();
             let mut ok = true;
             for frame in &decl.frames {
