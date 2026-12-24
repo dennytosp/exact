@@ -1014,6 +1014,20 @@ fn store_above(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path:
     (ws, dir, deep)
 }
 
+/// Makes `vendor/reading`, a folder with no manifest, hold the app's design.
+fn reading_design(dir: &std::path::Path) {
+    std::fs::write(
+        dir.join("vendor/reading/reading.forma"),
+        "forma reading\n\ntheme\n  reading.card = #112233\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"forma": "vendor/reading/reading.forma"}"#,
+    )
+    .unwrap();
+}
+
 fn listable(deep: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(deep, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1041,16 +1055,7 @@ fn a_write_reads_only_the_top_of_each_node_modules_above_the_app() {
 #[test]
 fn a_hoisted_link_beside_a_store_above_the_app_keeps_its_file_read_only() {
     let (ws, dir, deep) = store_above("above-link");
-    std::fs::write(
-        dir.join("vendor/reading/reading.forma"),
-        "forma reading\n\ntheme\n  reading.card = #112233\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dir.join("app.json"),
-        r#"{"forma": "vendor/reading/reading.forma"}"#,
-    )
-    .unwrap();
+    reading_design(&dir);
     std::os::unix::fs::symlink(dir.join("vendor/reading"), ws.join("node_modules/reading"))
         .unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -1063,4 +1068,45 @@ fn a_hoisted_link_beside_a_store_above_the_app_keeps_its_file_read_only() {
         "{refused}"
     );
     let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// A link above the app makes the folder it points to a package's where an
+/// install puts one: at the top of a `node_modules` or in an `@scope`, also when
+/// that folder is itself a link. One inside a package's own folders does not.
+#[test]
+fn a_link_above_the_app_counts_only_where_an_install_puts_it() {
+    use std::os::unix::fs::symlink;
+    for (tag, link, folder, read_only) in [
+        ("scope", "node_modules/@acme/reading", None, true),
+        (
+            "linked-scope",
+            "scopes/acme/reading",
+            Some(("node_modules/@acme", "../scopes/acme")),
+            true,
+        ),
+        (
+            "linked-modules",
+            "node_modules/.pnpm/node_modules/reading",
+            Some(("demo/node_modules", "../node_modules/.pnpm/node_modules")),
+            true,
+        ),
+        ("inside", "node_modules/outer/src/reading", None, false),
+    ] {
+        let (ws, dir, deep) = store_above(tag);
+        reading_design(&dir);
+        let link = ws.join(link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(dir.join("vendor/reading"), &link).unwrap();
+        if let Some((folder, to)) = folder {
+            symlink(to, ws.join(folder)).unwrap();
+        }
+        let mut s = Serve::start(&dir, &[]);
+        let (hello, _) = s.ask(json!({"method": "hello"}));
+        let (answer, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "reading.card", "value": "#999999"}]}));
+        listable(&deep);
+        let design = std::fs::read_to_string(dir.join("vendor/reading/reading.forma")).unwrap();
+        assert_eq!(answer["ok"].is_object(), !read_only, "{tag}: {answer}");
+        assert_eq!(design.contains("#999999"), !read_only, "{tag}: {design}");
+        let _ = std::fs::remove_dir_all(&ws);
+    }
 }
