@@ -629,6 +629,8 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             Table::Reorder => read::<exact_scene::Reorder>(scene, node),
             Table::Chrome => read::<exact_scene::Chrome>(scene, node),
             Table::ChromeItem => read::<exact_scene::ChromeItem>(scene, node),
+            #[cfg(exact_mac_type_select)]
+            Table::KeyboardHints => read::<exact_scene::KeyboardHints>(scene, node),
             Table::PointerTarget => read::<exact_scene::PointerTarget>(scene, node),
             Table::AdvisoryTitle => read::<exact_scene::AdvisoryTitle>(scene, node),
             Table::MenuCommand => read::<exact_scene::MenuCommand>(scene, node),
@@ -673,9 +675,18 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
     let scene = &(*raw.cast::<Held>()).scene;
     for (row, text) in scene.rows::<exact_scene::Reorder>().values() {
         let (row_y, row_height) = if row.role == 1 {
-            scene
-                .item(row.row_node)
-                .map_or((0.0, 0.0), |item| (item.node.y, item.node.height))
+            // Include the section and card offsets in the scroll document.
+            let Some(item) = scene.item(row.row_node) else {
+                continue;
+            };
+            let (mut y, mut node) = (item.node.y, row.row_node);
+            if SECTION_REORDER && row.flags != 0 {
+                while let Some(parent) = scene.parent(node).filter(|p| *p != row.parent_list) {
+                    y += scene.item(parent).expect("mounted ancestor").node.y;
+                    node = parent;
+                }
+            }
+            (y, item.node.height)
         } else {
             (row.first_y, 0.0)
         };

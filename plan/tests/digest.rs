@@ -11,9 +11,19 @@ fn table() -> serde_json::Value {
 fn opcode_diagnostics_use_the_declared_wire_names() {
     let schema = table();
     let opcodes = schema["opcodes"].as_array().unwrap();
-    assert_eq!(opcodes.len(), exact_plan::Opcode::ALL.len());
+    let functions = cfg!(exact_functions);
+    assert_eq!(exact_plan::table_id::FUNCTION_MASK != 0, functions);
+    assert_eq!(
+        opcodes.len(),
+        exact_plan::Opcode::ALL.len() + usize::from(!functions)
+    );
     for (byte, row) in opcodes.iter().enumerate() {
-        let op = exact_plan::Opcode::from_wire(byte as u8).unwrap();
+        let op = exact_plan::Opcode::from_wire(byte as u8);
+        if !functions && row["format_extension"] == "functions" {
+            assert!(op.is_none());
+            continue;
+        }
+        let op = op.unwrap();
         assert_eq!(
             format!("{op:?}"),
             row["name"].as_str().unwrap(),
@@ -41,8 +51,13 @@ fn prose_edits_at_every_depth_preserve_the_generated_digest() {
         exact_plan::FORMAT_DIGEST
     );
     for (i, t) in value["tables"].as_array().unwrap().iter().enumerate() {
+        let expected = if exact_plan::table_id::ALL_MASK & (1u128 << i) == 0 {
+            0
+        } else {
+            format_digest::table_digest(t, &value["opcodes"])
+        };
         assert_eq!(
-            format_digest::table_digest(t, &value["opcodes"]),
+            expected,
             exact_plan::table_id::table_digest(i as u8),
             "table {i} digest must ignore prose"
         );
@@ -61,9 +76,11 @@ fn format7_table_masks_partition_tables_and_optional_edits_preserve_core_digest(
             | table_id::COMPONENT_MASK
             | table_id::FRAMES_MASK
             | table_id::PAGINATED_MASK
+            | table_id::FUNCTION_MASK
             | table_id::FAILURE_MASK
             | table_id::REFUSAL_MASK
-            | table_id::TIMER_MASK,
+            | table_id::TIMER_MASK
+            | table_id::DEFAULT_MASK,
         table_id::ALL_MASK
     );
     assert_eq!(table_id::CORE_MASK & table_id::OPTIONAL_MASK, 0);
@@ -115,6 +132,31 @@ fn paginated_opcodes_negotiate_with_their_table() {
     assert_eq!(
         format_digest::core_abi_digest(value.clone()),
         exact_plan::FORMAT_DIGEST
+    );
+}
+
+#[test]
+fn page_target_decoder_and_counts_follow_the_page_provider() {
+    let linked = option_env!("EXACT_ORIGIN_CODE").is_some()
+        || option_env!("EXACT_CORE_LINKS").is_none_or(|file| {
+            std::fs::read_to_string(file)
+                .unwrap()
+                .contains(".with_page()")
+        });
+    let plan = exact_plan::builder::PlanBuilder::new(12, 34)
+        .finish()
+        .unwrap();
+    let tables = &table()["tables"];
+    let id = tables
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|table| table["name"] == "page_targets")
+        .unwrap();
+    assert_eq!(exact_plan::table_id::BASE_MASK & (1 << id) != 0, linked);
+    assert_eq!(
+        plan.section_counts().contains(&("table.page_targets", 0)),
+        linked
     );
 }
 
@@ -227,4 +269,34 @@ fn sheet_options_require_a_distinct_stop_on_the_declared_sheet() {
     let mut inspector = PlanBuilder::from_plan(plan);
     inspector.route_inspector(child);
     assert!(inspector.finish().is_err());
+}
+
+#[test]
+#[cfg(exact_field_defaults)]
+fn field_defaults_refuse_duplicate_mistyped_and_nonfinite_rows() {
+    use exact_plan::{builder::PlanBuilder, FieldsId, Plan, TypeKind};
+    let mut b = PlanBuilder::new(0, 0);
+    let ty = b.primitive(TypeKind::Number);
+    b.record("Row", &[("x", ty), ("y", ty)]);
+    b.field_default(FieldsId(0), TypeKind::Number, "1");
+    b.field_default(FieldsId(1), TypeKind::Number, "-0");
+    let overflow = b.str("1e400");
+    let plan = b.finish().unwrap();
+    let check = |p: Plan| {
+        let bytes = p.encode();
+        assert!(Plan::decode(&bytes).is_err());
+        assert!(Plan::decode_schema(&bytes).is_err());
+    };
+    let mut bad = plan.clone();
+    bad.field_defaults.swap(0, 1);
+    check(bad);
+    let mut bad = plan.clone();
+    bad.field_defaults[1].field = FieldsId(0);
+    check(bad);
+    let mut bad = plan.clone();
+    bad.field_defaults[0].kind = TypeKind::String;
+    check(bad);
+    let mut bad = plan;
+    bad.field_defaults[0].literal = overflow;
+    check(bad);
 }

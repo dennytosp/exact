@@ -72,6 +72,7 @@ mod font_axes;
 mod fonts;
 pub mod formats;
 mod frames;
+mod gesture_handlers;
 mod grouped;
 mod handlers;
 mod headings;
@@ -82,6 +83,7 @@ mod images;
 mod intersect;
 mod keyframes;
 mod lint;
+mod list_actions;
 mod live_time;
 mod match_view;
 mod media;
@@ -152,6 +154,7 @@ pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{ButtonSite, CaptureSites, Declared, NodeSite, Origin, Sites, Written};
 pub use states::PRESS_OPACITY_TO;
+pub use stmts::merge_updates;
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -248,6 +251,7 @@ pub(crate) struct Lowerer<'a> {
     pub b: PlanBuilder,
     window_margin_themes: std::cell::OnceCell<Vec<exact_kernel_style::style::theme::Table>>,
     margin_values: &'a BTreeMap<Span, (Span, Box<str>)>,
+    field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
     sites: Option<Sites>,
@@ -354,6 +358,7 @@ pub(crate) struct Lowerer<'a> {
     /// How many element levels below the node being lowered a list's rows
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
+    list_actions: list_actions::ListActions,
     /// Whether the enclosing element contains its exclusions (LLP 1043.000).
     parent_positioned: bool,
     /// The element whose children are being lowered, through any region arms between (an arm's root has no plan
@@ -377,6 +382,7 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
     pub(crate) components: components::Compiled<'a>,
@@ -439,6 +445,7 @@ fn lower_with_sites(
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
         margin_values: &file.names.margin_values,
+        field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture, cx.android_target)),
@@ -480,11 +487,12 @@ fn lower_with_sites(
             .zip(&shared)
             .map(|(f, body)| (f.name.as_str(), (f, body)))
             .collect(),
-        fn_budget: expr::FnBudget::default(),
+        fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
         element_children: false,
         row_depth: 0,
+        list_actions: Default::default(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
@@ -497,6 +505,7 @@ fn lower_with_sites(
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
         route_entry_var: None,
         route_arm_name: None,
+        hint_ids: Default::default(),
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
@@ -631,6 +640,10 @@ fn lower_body<'a>(
         }
         l.resources.push(id);
     }
+    let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    if let Some(sites) = &mut l.sites {
+        sites.interest = interest;
+    }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
     for (i, m) in root.mutations.iter().enumerate() {
@@ -660,15 +673,24 @@ fn lower_body<'a>(
             .enumerate()
             .map(|(pi, p)| Ok((p.name.clone(), l.ty_id(&root_types.actions[i][pi])?)))
             .collect::<Result<_, LowerError>>()?;
-        let params_ref: Vec<(&str, TypesId)> =
+        let mut params_ref: Vec<(&str, TypesId)> =
             params.iter().map(|(n, t)| (n.as_str(), *t)).collect();
         // @ref LLP 1035.005.000 D1 — the VM's allowlist is exactly what the
         // body assigns or sends through every branch, in slot order.
         let mut writes: Vec<_> = a.effects().iter().map(|e| l.slot_named(e.target)).collect();
-        l.local_write(&a.body, &mut writes);
+        let invocation = if Ty::list_action(&root_types.actions[i]) {
+            params_ref.push(("@list", l.ty_id(&Ty::Number)?));
+            Some(l.declare_list_action(i, &mut writes)?)
+        } else {
+            None
+        };
+        l.local_write(a, ex.action_instances[i], &mut writes);
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
+        if let Some(invocation) = invocation {
+            l.list_actions.actions.insert(id, invocation);
+        }
         l.actions.push(id);
     }
     // Bodies.
@@ -807,6 +829,13 @@ fn lower_body<'a>(
             root_view.get(1).map_or(root.span, Node::span),
         ));
     }
+    if root_view[0].is_keyed_use() {
+        return Err(err_one(
+            "lower-root-region",
+            "A call with `key=` needs a stable parent. Put the call inside a `column` or `main`.",
+            root_view[0].span(),
+        ));
+    }
     if !matches!(root_view[0], Node::Element { .. }) {
         return Err(err_one(
             "lower-root-region",
@@ -871,6 +900,19 @@ fn lower_body<'a>(
             }
         }
     }
+    for (i, m) in root.mutations.iter().enumerate() {
+        if let Some(&(Owner::Arm { tag, arm }, _)) = ex.requests.get(&m.name) {
+            let (id, _) = l.arm_scopes.get(&(tag, arm)).ok_or_else(|| LowerError {
+                id: "lower-row-slot",
+                message: format!("mutation `{}` has no enclosing arm", m.name),
+                span: m.span,
+            })?;
+            l.b.set_slot_owner(l.mutation_slots[i], *id);
+        }
+    }
+    for &(resource, slot, initial_only) in &ex.visit_inputs {
+        l.b.visit_input(l.resources[resource], l.slots[slot], initial_only);
+    }
     l.lower_component_bodies()?;
     l.bake_texts()?;
     // A refusal said after the elements' (none yet): never a plan beside it.
@@ -911,12 +953,26 @@ impl<'a> Lowerer<'a> {
                 }
                 let fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
                 let mut resolved = Vec::new();
-                for (fname, fty) in &fields {
-                    resolved.push((fname.clone(), self.ty_id(fty)?));
+                for (field, ty) in &fields {
+                    resolved.push((field.as_str(), self.ty_id(ty)?));
                 }
-                let refs: Vec<(&str, TypesId)> =
-                    resolved.iter().map(|(n, t)| (n.as_str(), *t)).collect();
-                let id = self.b.record(name, &refs);
+                let id = self.b.record(name, &resolved);
+                if let Some(defaults) = self.field_defaults.filter(|defaults| !defaults.is_empty())
+                {
+                    let ids = self.b.plan().type_(id).fields;
+                    for (field, (key, _)) in ids.iter().zip(fields) {
+                        if let Some(default) = defaults.get(&(name.clone(), key)) {
+                            use contract_syntax::FieldLiteral;
+                            let (kind, text) = match &default.literal {
+                                FieldLiteral::Bool(true) => (TypeKind::Bool, "true"),
+                                FieldLiteral::Bool(false) => (TypeKind::Bool, "false"),
+                                FieldLiteral::Number(_, text) => (TypeKind::Number, text.as_str()),
+                                FieldLiteral::String(text) => (TypeKind::String, text.as_str()),
+                            };
+                            self.b.field_default(field, kind, text);
+                        }
+                    }
+                }
                 self.ty_ids.insert(name.clone(), id);
                 id
             }
@@ -1002,6 +1058,16 @@ impl<'a> Lowerer<'a> {
                 name, args, children, *span, parent, arm, order, scope, locals, parent_tag,
             ),
             Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
+            Node::Each { body, span, .. }
+                if n.is_keyed_use()
+                    && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
+            {
+                err(
+                    "lower-component-key",
+                    "This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.",
+                    *span,
+                )
+            }
             Node::When {
                 tag,
                 cond,
@@ -1239,7 +1305,15 @@ impl<'a> Lowerer<'a> {
         let (arm0, inner, prev_entry) = self.prepare_each(
             tag, var, index, list, key, span, parent, arm, order, scope, locals,
         )?;
+        let outer = self.list_actions.row.take();
+        if !self.list_actions.actions.is_empty()
+            && (self.row_depth == 1 && outer.is_none()
+                || self.row_depth != 3 && parent_tag == Some("list"))
+        {
+            self.list_actions.row = Some((arm0, key.clone()));
+        }
         let res = self.nodes_ordered(body, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
+        self.list_actions.row = outer;
         if let Some(old) = prev_entry {
             self.route_entry_var = old;
         }

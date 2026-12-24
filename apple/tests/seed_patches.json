@@ -40,6 +40,7 @@
     "css-pointer-auto",
     "css-snap",
     "cuts-curved-border",
+    "detach-wrapper",
     "dialog-behind-reachable",
     "dialog-keeps-stale-request",
     "dialog-labels-retirement-refusal",
@@ -544,13 +545,13 @@
       "replace": "      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }\n      if let refusal, seeded(\"skip-refused-cold-frame\") { return refuse(refusal) }\n    #endif\n"
     },
     {
-      "file": "ApplierApply.swift",
+      "file": "../tabs/TabBarHost.swift",
       "seeds": [
         "omit-replacement"
       ],
       "infrastructure": false,
-      "find": "    syncTabBarHostHook(self)\n",
-      "replace": "    if whole || !seeded(\"omit-replacement\") { syncTabBarHostHook(self) }\n"
+      "find": "        let next = hint(spec.node)\n",
+      "replace": "        let next = hint(spec.node)\n        if session.seeded(\"omit-replacement\"), next != nil, let visible, visible.indices.contains(index), visible[index].accessibilityHint != nil { continue }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -643,15 +644,23 @@
       "replace": "      let (inertNodes, effectiveInert, inputInert) = inertGateProjection(snapshot, inertRoots)\n      if !inertNodes.isEmpty && !seeded(\"misses-inert-gates\") { gates.formUnion(inertNodes) }\n    #else\n"
     },
     {
+      "file": "ApplierTake.swift",
+      "seeds": [
+        "keeps-failure"
+      ],
+      "infrastructure": false,
+      "find": "    failure?.removeFromSuperview()\n    failure = nil\n",
+      "replace": "    if !seeded(\"keeps-failure\") {\n      failure?.removeFromSuperview()\n      failure = nil\n    }\n"
+    },
+    {
       "file": "ApplierApply.swift",
       "seeds": [
-        "keeps-failure",
         "misses-entry-gates",
         "remounts-all"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    if whole { gates = Set(snapshot.all) }\n    failure?.removeFromSuperview()\n    failure = nil\n    #if NAVIGATION\n",
-      "replace": "    #endif\n    if whole || seeded(\"remounts-all\") { gates = Set(snapshot.all) }\n    #if NAVIGATION\n      if seeded(\"misses-entry-gates\") && navChanged && !whole { gates = [] }\n    #endif\n    if !seeded(\"keeps-failure\") {\n      failure?.removeFromSuperview()\n      failure = nil\n    }\n    #if NAVIGATION\n"
+      "find": "    #endif\n    if whole { gates = Set(snapshot.all) }\n    #if NAVIGATION\n",
+      "replace": "    #endif\n    if whole || seeded(\"remounts-all\") { gates = Set(snapshot.all) }\n    #if NAVIGATION\n      if seeded(\"misses-entry-gates\") && navChanged && !whole { gates = [] }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -740,6 +749,15 @@
     {
       "file": "ApplierApply.swift",
       "seeds": [
+        "detach-wrapper"
+      ],
+      "infrastructure": false,
+      "find": "let held = removable && hold(view)",
+      "replace": "let held = removable && !seeded(\"detach-wrapper\") && hold(view)"
+    },
+    {
+      "file": "ApplierApply.swift",
+      "seeds": [
         "keeps-class"
       ],
       "infrastructure": false,
@@ -807,24 +825,15 @@
         "drops-refusal"
       ],
       "infrastructure": false,
-      "find": "          var message = String(describing: error)\n          if !settleCanvasPublication(session, &ack, refused: true) {\n            message += \"; \" + sessionError()\n",
-      "replace": "          var message = String(describing: error)\n          if !seeded(\"drops-refusal\"), !settleCanvasPublication(session, &ack, refused: true) {\n            message += \"; \" + sessionError()\n"
+      "find": "      #if CANVAS\n        let accepted = settleCanvasPublication(session, &ack, refused: true)\n      #else\n        let accepted = exact_session_refuse(session, &ack)\n      #endif\n",
+      "replace": "      #if CANVAS\n        let accepted = !seeded(\"drops-refusal\") && settleCanvasPublication(session, &ack, refused: true)\n      #else\n        let accepted = !seeded(\"drops-refusal\") && exact_session_refuse(session, &ack)\n      #endif\n"
     },
     {
       "file": "ApplierTake.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "          #if CANVAS\n            let retry = settleCanvasPublication(session, &ack, refused: true)\n          #else\n            let retry = revision.header.whole == 0 && exact_session_refuse(session, &ack)\n          #endif\n          if retry {\n            nextOpenFrame = opening\n",
-      "replace": "          #if CANVAS\n            let retry =\n              seed != \"drops-refusal\" && settleCanvasPublication(session, &ack, refused: true)\n          #else\n            let retry =\n              seed != \"drops-refusal\" && revision.header.whole == 0\n              && exact_session_refuse(session, &ack)\n          #endif\n          if retry {\n            if argument(\"--host-seed\") == \"misattributes-open-frame-retry\" {\n              opening.finish(.refused(message))\n            }\n            nextOpenFrame = opening\n"
-    },
-    {
-      "file": "ApplierTake.swift",
-      "seeds": [
-        "drops-refusal"
-      ],
-      "infrastructure": false,
-      "find": "        refusedChanges += 1\n      #endif\n",
-      "replace": "        refusedChanges += 1\n        if seed == \"drops-refusal\" { return }\n      #endif\n"
+      "find": "          if retry {\n            nextOpenFrame = opening\n",
+      "replace": "          if retry {\n            if argument(\"--host-seed\") == \"misattributes-open-frame-retry\" {\n              opening.finish(.refused(message))\n            }\n            nextOpenFrame = opening\n"
     },
     {
       "file": "ApplierTake.swift",
@@ -858,15 +867,15 @@
       "file": "ApplierTake.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "            self.usesDialogCommands\n            ? self.dialogues.acknowledge(session, &ack)\n            : exact_session_acknowledge(session, &ack)\n",
-      "replace": "            self.usesDialogCommands\n            ? earlyDialogAck || self.dialogues.acknowledge(session, &ack)\n            : exact_session_acknowledge(session, &ack)\n"
+      "find": "            self.usesDialogCommands\n            ? self.dialogues.acknowledge(session, &ack, beforeModal: beforeModal)\n            : exact_session_acknowledge(session, &ack)\n",
+      "replace": "            self.usesDialogCommands\n            ? earlyDialogAck || self.dialogues.acknowledge(session, &ack, beforeModal: beforeModal)\n            : exact_session_acknowledge(session, &ack)\n"
     },
     {
       "file": "ApplierTake.swift",
       "seeds": [],
       "infrastructure": true,
       "find": "          }\n        #else\n",
-      "replace": "          }\n        #elseif DEVELOPMENT\n          let accepted = earlyDialogAck || self.dialogues.acknowledge(session, &ack)\n        #else\n"
+      "replace": "          }\n        #elseif DEVELOPMENT\n          let accepted = earlyDialogAck || self.dialogues.acknowledge(session, &ack, beforeModal: beforeModal)\n        #else\n"
     },
     {
       "file": "ApplierTake.swift",
@@ -928,8 +937,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "results != nil || entries.contains { chrome($0.node)?.large == 1 }",
-      "replace": "(!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.large == 1 })"
+      "find": "results != nil || entries.contains { chrome($0.node)?.title_mode == 1 }",
+      "replace": "(!column || !seeded(\"chrome-large\")) && (results != nil || entries.contains { chrome($0.node)?.title_mode == 1 })"
     },
     {
       "file": "Chrome.swift",
@@ -937,8 +946,8 @@
         "chrome-large"
       ],
       "infrastructure": false,
-      "find": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never",
-      "replace": "c.navigationItem.largeTitleDisplayMode = row?.large == 1 && !seeded(\"chrome-large\") ? .always : .never"
+      "find": "c.navigationItem.largeTitleDisplayMode = row?.title_mode == 1 ? .always : .never",
+      "replace": "c.navigationItem.largeTitleDisplayMode = row?.title_mode == 1 && !seeded(\"chrome-large\") ? .always : .never"
     },
     {
       "file": "Chrome.swift",
@@ -1073,8 +1082,8 @@
         "presents-dialog-twice"
       ],
       "infrastructure": false,
-      "find": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n",
-      "replace": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          #if DEVELOPMENT\n            if host?.seeded(\"presents-dialog-twice\") == true { duplicateAfterPresentation = node }\n          #endif\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            #if DEVELOPMENT\n              if host?.seeded(\"ignores-dialog-close\") == true { continue }\n            #endif\n            close(node, timing: .afterPostedTurn)\n          }\n"
+      "find": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n",
+      "replace": "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if code == 1 && !beforeModal(node) { return true }\n          #if DEVELOPMENT\n            if host?.seeded(\"presents-dialog-twice\") == true { duplicateAfterPresentation = node }\n          #endif\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            #if DEVELOPMENT\n              if host?.seeded(\"ignores-dialog-close\") == true { continue }\n            #endif\n            close(node, timing: .afterPostedTurn)\n          }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1207,8 +1216,8 @@
         "skips-native-sheet-focus"
       ],
       "infrastructure": false,
-      "find": "  private func focusSheet(_ phase: String, _ target: UIView?) {\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n",
-      "replace": "  private func focusSheet(_ phase: String, _ target: UIView?) {\n    if phase == \"close\", host?.seeded(\"skips-native-sheet-focus\") == true {\n      auditDialogFocus(\"close-skipped\", target?.accessibilityLabel.map { [$0] } ?? [])\n      return\n    }\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n"
+      "find": "  private func focusSheet(_ phase: String, _ target: NSObject?) {\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n",
+      "replace": "  private func focusSheet(_ phase: String, _ target: NSObject?) {\n    if phase == \"close\", host?.seeded(\"skips-native-sheet-focus\") == true {\n      auditDialogFocus(\"close-skipped\", target?.accessibilityLabel.map { [$0] } ?? [])\n      return\n    }\n    UIAccessibility.post(notification: .screenChanged, argument: target)\n"
     },
     {
       "file": "Dialogs.swift",
@@ -1243,8 +1252,8 @@
         "alert-loses-action"
       ],
       "infrastructure": false,
-      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate)\n",
-      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate) }\n"
+      "find": "    guard let captured = s.nativeTarget(id) else { return false }\n    host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\")\n",
+      "replace": "    guard let captured = s.nativeTarget(id) else { return false }\n    if !host.seeded(\"alert-loses-action\") { host.nativeInput(captured, .activate, value: detail == 0 ? \"\" : \"0,0,0,\\(detail)\") }\n"
     },
     {
       "file": "Dialogs.swift",
@@ -2429,8 +2438,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    if !hyphenate && height == nil && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
-      "replace": "    if !hyphenate && height == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
+      "find": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)\n    {\n",
+      "replace": "    if !hyphenate && line == nil && spacing == 0 && dec == 0 && dir == .natural && !dropUL\n      && typo?.projectsText != true && !text.contains(\"\\t\")\n      && (!collapse || isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!))\n    {\n"
     },
     {
       "file": "Typography.swift",
