@@ -193,6 +193,9 @@ impl Runs {
             let Some(item) = view.snapshot.item(id) else {
                 continue;
             };
+            if id != node && view.snapshot.display_none(id) {
+                continue;
+            }
             let palette = palette.enter(view.companion, id);
             let ink = palette.text_ink(view.snapshot, id).or(ink);
             let mut face = Face::of(view, id);
