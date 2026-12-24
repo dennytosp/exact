@@ -87,7 +87,7 @@ fn shadow_geometry(host: &str, style: &str) -> String {
         between(style, "func radiusScale(", "\n}\n"),
         between(style, "func roundedBoxPath(", "\n}\n"),
     ];
-    let shadow = between(host, "  static func outerPath(", "\n}\n");
+    let shadow = between(host, "  static func path(", "\n}\n");
     let lib = dir.path().join("Geometry.swift");
     let text = format!(
         "import UIKit\n{}\n{}\n}}\n{}\n}}\nenum BoxShadowHost {{\n{shadow}\n}}\n",
@@ -143,17 +143,17 @@ fn seeded_box_shadow_corners_follow_css() {
             "small radius grew by the whole spread",
         ),
         (
-            "fitted.map { (spread($0.0, s), spread($0.1, s)) }",
-            "fitted.map { _ in (fitted.map(\\.0).max()! + s, fitted.map(\\.0).max()! + s) }",
+            "r.map { (spread($0.0 * fit, s), spread($0.1 * fit, s)) }",
+            "r.map { _ in (spread(r[0].0 * fit, s), spread(r[0].1 * fit, s)) }",
             "square corner rounded",
         ),
         (
-            "(spread($0.0 * fit, -s), spread($0.1 * fit, -s))",
-            "(spread($0.0 * fit, s), spread($0.1 * fit, s))",
-            "hole corner",
+            "let s = inset ? -amount : amount",
+            "let s = amount",
+            "hole edge",
         ),
         (
-            "let fit = radiusScale(inner, size.width, size.height)",
+            "let fit = radiusScale(r, size.width, size.height)",
             "let fit: CGFloat = 1",
             "fit before spread",
         ),
