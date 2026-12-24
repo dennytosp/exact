@@ -920,19 +920,7 @@ impl ColorValue {
     }
 }
 
-/// The text inside `light-dark(…)`, its name in any ASCII case as CSS reads
-/// a function's name (CSS Syntax 3 §4.3.4).
-pub(crate) fn light_dark_args(text: &str) -> Option<&str> {
-    let head = text
-        .get(..11)
-        .filter(|h| h.eq_ignore_ascii_case("light-dark("))?;
-    text[head.len()..].strip_suffix(')')
-}
-
-/// The comma between two colours, not one inside an `rgb()`.
-pub(crate) fn top_level_comma(inner: &str) -> Option<usize> {
-    exact_svg_parse::color::top_level_comma(inner)
-}
+pub(crate) use exact_svg_parse::color::{light_dark_args, top_level_comma};
 
 impl From<Color> for ColorValue {
     fn from(c: Color) -> ColorValue {
