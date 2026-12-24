@@ -985,3 +985,82 @@ fn a_package_linked_from_outside_keeps_its_motion_sites_and_its_defaults() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&outside);
 }
+
+/// A workspace above the app whose `node_modules` holds a Bun store: `ws/demo`
+/// is the app, a directory deep in a package's sources in the store can't be
+/// listed, and `ws/node_modules/reading` may link into the app.
+fn store_above(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let ws = std::env::temp_dir().join(format!(
+        "exact3-forma-serve-pkg-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&ws);
+    let dir = ws.join("demo");
+    std::fs::create_dir_all(dir.join("vendor/reading")).unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    text \"a\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\ntheme\n  brand = #123456\n",
+    )
+    .unwrap();
+    let deep = ws.join("node_modules/.bun/pkg@1.0.0/node_modules/pkg/src/deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::set_permissions(&deep, std::fs::Permissions::from_mode(0o000)).unwrap();
+    (ws, dir, deep)
+}
+
+fn listable(deep: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(deep, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Above the app, a write reads each `node_modules`' entries and `@scope`
+/// entries, where a workspace's hoisted links are, and not the packages'
+/// insides: a store there that can't be listed all the way down, or is very
+/// large, does not refuse or slow the app's own write.
+#[test]
+fn a_write_reads_only_the_top_of_each_node_modules_above_the_app() {
+    let (ws, dir, deep) = store_above("above");
+    let mut s = Serve::start(&dir, &[]);
+    let (hello, _) = s.ask(json!({"method": "hello"}));
+    let (set, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "brand", "value": "#654321"}]}));
+    listable(&deep);
+    assert!(set["ok"].is_object(), "{set}");
+    let written = std::fs::read_to_string(dir.join("app.forma")).unwrap();
+    assert!(written.contains("#654321"), "{written}");
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+/// A hoisted link without a scope at the top of a `node_modules` above the app
+/// still makes the folder it points to a package's, beside a store there.
+#[test]
+fn a_hoisted_link_beside_a_store_above_the_app_keeps_its_file_read_only() {
+    let (ws, dir, deep) = store_above("above-link");
+    std::fs::write(
+        dir.join("vendor/reading/reading.forma"),
+        "forma reading\n\ntheme\n  reading.card = #112233\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"forma": "vendor/reading/reading.forma"}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(dir.join("vendor/reading"), ws.join("node_modules/reading"))
+        .unwrap();
+    let mut s = Serve::start(&dir, &[]);
+    let (hello, _) = s.ask(json!({"method": "hello"}));
+    let (refused, _) = s.ask(json!({"method": "transaction", "client": "t", "files": hello["ok"]["files"], "ops": [{"op": "set-token", "name": "reading.card", "value": "#999999"}]}));
+    listable(&deep);
+    let text = refused.to_string();
+    assert!(
+        text.contains("read-only") && !text.contains("can't be listed"),
+        "{refused}"
+    );
+    let _ = std::fs::remove_dir_all(&ws);
+}
