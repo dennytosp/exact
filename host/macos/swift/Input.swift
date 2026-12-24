@@ -192,11 +192,6 @@ extension SessionView {
     super.keyUp(with: event)
   }
 
-  override func flagsChanged(with event: NSEvent) {
-    if forwardMacWorldKey(self, event: event, down: false) { return }
-    super.flagsChanged(with: event)
-  }
-
   private func keyListener(in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
     guard !keyListeners.order.isEmpty else { return nil }
     func eligible(_ id: UInt32) -> ExactSceneNode? {

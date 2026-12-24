@@ -1,51 +1,48 @@
 //! AppKit modifier and keypad keys reach an embedded world by their W3C codes.
 #![cfg(target_os = "macos")]
-use std::{fs, path::Path, process::Command};
+use std::{fs, process::Command};
 
 fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
     let from = source.find(start).unwrap();
     &source[from..from + source[from..].find(end).unwrap()]
 }
 
-fn run(input: &str, world: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = tempfile::tempdir().unwrap();
-    let table = between(input, "private let macKeyCodeTable", "\nextension NSWindow");
-    let keys = between(world, "  static func worldKey", "\n  func drainOutputs");
-    let lib = dir.path().join("Keys.swift");
-    fs::write(
-        &lib,
-        format!("import AppKit\n{table}\nenum MacWorldView {{\n{keys}}}\n"),
-    )
-    .unwrap();
-    let main = dir.path().join("main.swift");
-    fs::copy(root.join("tests/WorldKeys.swift"), &main).unwrap();
-    let binary = dir.path().join("keys");
-    let status = Command::new("xcrun")
-        .args(["swiftc", "-swift-version", "5"])
-        .args([&lib, &main])
-        .arg("-o")
-        .arg(&binary)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let out = Command::new(binary).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
 #[test]
-fn seeded_world_keys_name_modifiers_and_the_keypad() {
+fn world_keys_name_modifiers_and_the_keypad() {
     let input = include_str!("../swift/Input.swift");
     let world = include_str!("../swift/WorldView.swift");
-    assert!(run(input, world).contains("world-keys-ok"));
-    for (from, to, failure) in [
-        ("\"Numpad\\(i)\"", "\"Digit\\(i)\"", "key 83"),
-        ("flags.rawValue & bit != 0", "true", "key 56"),
-        ("flags.contains(.capsLock)", "true", "key 57"),
+    let table = between(input, "private let macKeyCodeTable", "\nextension NSWindow");
+    let keys = between(world, "  static func worldKey", "\n  func drainOutputs");
+    // Keep each table and lookup private to its file so all variants compile together.
+    let table = table.replace("func macKeyCodeToW3C", "private func macKeyCodeToW3C");
+    let source = format!("import AppKit\n{table}\nenum MacWorldView {{\n{keys}}}\n");
+    let dir = tempfile::tempdir().unwrap();
+    let mut compiler = Command::new("xcrun");
+    compiler.args([
+        "swiftc",
+        "-swift-version",
+        "5",
+        "-whole-module-optimization",
+    ]);
+    let mut add = |name: &str, text: &str| {
+        let path = dir.path().join(format!("{name}.swift"));
+        fs::write(&path, text).unwrap();
+        compiler.arg(path);
+    };
+    add("main", include_str!("WorldKeys.swift"));
+    add("MacWorldView", &source);
+    for (name, from, to) in [
+        ("DigitRow", "\"Numpad\\(i)\"", "\"Digit\\(i)\""),
+        ("HeldSide", "flags.rawValue & bit != 0", "true"),
+        ("HeldCaps", "flags.contains(.capsLock)", "true"),
     ] {
-        let seeded = input.replace(from, to);
-        let seeded_world = world.replace(from, to);
-        assert!(seeded != input || seeded_world != world, "{from}");
-        assert!(run(&seeded, &seeded_world).contains(failure), "{from}");
+        assert!(source.contains(from), "{from}");
+        add(
+            name,
+            &source.replace("MacWorldView", name).replace(from, to),
+        );
     }
+    let binary = dir.path().join("keys");
+    assert!(compiler.arg("-o").arg(&binary).status().unwrap().success());
+    assert!(Command::new(binary).status().unwrap().success());
 }

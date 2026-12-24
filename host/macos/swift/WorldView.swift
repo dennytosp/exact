@@ -367,9 +367,8 @@ final class MacWorldView: NSView, WorldGamepadHost {
   /// code from 54) say whether that side is now down. Caps Lock is down while it is on.
   static func worldKey(_ event: NSEvent, down: Bool) -> (String, Bool)? {
     let code = macKeyCodeToW3C(event.keyCode).1
-    guard !code.isEmpty, event.type == .flagsChanged else {
-      return code.isEmpty ? nil : (code, down)
-    }
+    guard !code.isEmpty else { return nil }
+    guard event.type == .flagsChanged else { return (code, down) }
     let side: [UInt] = [0x10, 0x8, 0x2, 0, 0x20, 0x1, 0x4, 0x40, 0x2000]
     let bit = (54...62).contains(event.keyCode) ? side[Int(event.keyCode) - 54] : 0
     let flags = event.modifierFlags
@@ -418,5 +417,11 @@ final class MacWorldView: NSView, WorldGamepadHost {
     failure = message
     if reasons.isEmpty { onRefusal?(message) }
     for reason in reasons { onRefusal?(reason) }
+  }
+}
+
+extension SessionView {
+  override func flagsChanged(with event: NSEvent) {
+    if !forwardMacWorldKey(self, event: event, down: false) { super.flagsChanged(with: event) }
   }
 }
