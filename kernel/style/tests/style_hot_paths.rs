@@ -174,7 +174,9 @@ fn a_q_length_is_a_quarter_millimetre() {
     let margin = set(StyleId::MarginLeft, "-40Q").expect("-40Q margin");
     assert!((px(margin.margin_left.clone()) + ten_mm).abs() < 1e-4);
     assert!(set(StyleId::PaddingLeft, "-40Q").is_err());
-    assert!(set(StyleId::Width, "calc(40Q)").is_ok());
+    for raw in ["40Q", "2250Q", "562.5mm", "2.5cm", "7pt"] {
+        assert_eq!(padding(raw), padding(&format!("calc({raw})")), "{raw}");
+    }
     for bad in ["Q", "40 Q", "40Qx", "40QQ", "40cq"] {
         assert!(set(StyleId::Width, bad).is_err(), "{bad}");
     }

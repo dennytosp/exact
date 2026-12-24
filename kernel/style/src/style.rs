@@ -733,13 +733,8 @@ fn absolute_length(token: &str) -> Option<Dimension> {
     if let Some(n) = token.strip_suffix('%') {
         return parse_css_f32(n).map(Dimension::Percent);
     }
-    // `Q`, a quarter-millimetre, is the one single-letter unit (CSS Values 4
-    // §6.2).
-    if let Some(n) = token.strip_suffix(['q', 'Q']) {
-        return parse_css_f32(n).map(|v| Dimension::Points(v * (96.0 / 101.6)));
-    }
     let split = token.len().checked_sub(2)?;
-    let (n, unit) = (token.get(..split)?, token.get(split..)?);
+    let (mut n, unit) = (token.get(..split)?, token.get(split..)?);
     let scale = if unit.eq_ignore_ascii_case("in") {
         96.0
     } else if unit.eq_ignore_ascii_case("cm") {
@@ -751,9 +746,13 @@ fn absolute_length(token: &str) -> Option<Dimension> {
     } else if unit.eq_ignore_ascii_case("pc") {
         16.0
     } else {
-        return None;
+        // `Q`, a quarter-millimetre, is the one single-letter unit (CSS Values 4 §6.2).
+        n = token.strip_suffix(['q', 'Q'])?;
+        96.0 / 101.6
     };
-    parse_css_f32(n).map(|v| Dimension::Points(v * scale))
+    // Scaled before it is narrowed, as `calc()` does, so both give one length.
+    let value = parse_css_number(n)? * scale;
+    (value.abs() <= f32::MAX as f64).then_some(Dimension::Points(value as f32))
 }
 
 pub(crate) fn parse_css_f32(number: &str) -> Option<f32> {
