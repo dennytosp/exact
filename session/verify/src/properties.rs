@@ -266,8 +266,8 @@ enum Val {
     None,
 }
 
-/// The states the walk holds. It holds a child component's under another name, so a
-/// child's property that reads one is unknown, never judged on the initial value.
+/// The states the walk has recorded. A property that reads one it has not recorded is
+/// unknown, never judged on the initial value.
 fn slot_env(writes: &BTreeMap<String, String>) -> BTreeMap<String, Val> {
     let mut env = BTreeMap::new();
     for (slot, raw) in writes {
