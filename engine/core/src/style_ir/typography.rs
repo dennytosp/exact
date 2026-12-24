@@ -43,8 +43,10 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
             let mut at_word = true;
             let (mut chars, mut prev) = (text.chars().peekable(), '\0');
             while let Some(ch) = chars.next() {
-                // A word goes on through `_` and its kin (UAX #29 ExtendNumLet), and
+                // A word goes on through `_` and its kin (UAX #29 WB13a, WB13b), and
                 // across an apostrophe or middle dot between two letters (WB6, WB7).
+                // Browsers also end a word at Han, kana and Hangul.
+                let cjk = matches!(prev, '\u{3040}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}');
                 let extend = matches!(ch, '_' | '\u{202f}' | '\u{203f}' | '\u{2040}' | '\u{2054}')
                     || matches!(
                         ch,
@@ -55,10 +57,11 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
                         ch,
                         '\u{ff07}' | '\u{b7}' | '\u{387}' | '\u{55f}' | '\u{5f4}'
                     )
-                    || matches!(ch, '\u{2027}' | '\u{fe13}');
+                    || matches!(ch, '\u{2027}' | '\u{fe13}' | '\u{55a}' | '\u{5f3}');
                 let joins = extend
                     || mid
                         && prev.is_alphabetic()
+                        && !cjk
                         && chars.peek().is_some_and(|c| c.is_alphabetic());
                 prev = ch;
                 if joins {
