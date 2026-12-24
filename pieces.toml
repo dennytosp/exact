@@ -3526,6 +3526,7 @@ grow = [
   [12, "Track changes to the reporting axis in the existing layout flags (LLP 1172.002 E7)."],
   [2, "Carry the host’s local list margin with the controller allocation (LLP 1263.004 D6)."],
   [7, "Android previews use the natural image ratio when a percentage height has no definite basis."],
+  [7, "Native text-transform: capitalize finds words as browsers do, so an app shows Don't rather than Don'T."],
 ]
 
 [[piece]]
