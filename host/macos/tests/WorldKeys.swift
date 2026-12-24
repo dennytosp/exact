@@ -62,10 +62,13 @@ class RecordingWorld: NSView {
   var handle: RecordingWorld? { self }
   var transitions: [Bool] = []
 
+  // swift-format-ignore: AlwaysUseLowerCamelCase
   func exact_world_key(
     _ world: RecordingWorld, _ code: UnsafePointer<UInt8>?, _ count: Int, _ down: Bool,
     _ time: Double
   ) {
+    let name = String(decoding: UnsafeBufferPointer(start: code, count: count), as: UTF8.self)
+    precondition(name == "ShiftLeft")
     world.transitions.append(down)
   }
 }
