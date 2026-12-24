@@ -1112,6 +1112,31 @@ The AppKit navigation scroll test sends wheel events through nested views
 and records them at the native boundary. This avoids starting a tracking
 loop that would wait for physical input on a Mac with a graphical login.
 
+#### Mouse wheel distance and motion
+
+Use 40 window points for each line reported by a mouse wheel. AppKit has
+already accelerated the line count. Report both axes in points with
+`deltaMode` zero. Keep precise deltas, gesture phases and momentum on
+AppKit's native path.
+
+For a phase-less line event, convert that distance to the scroll view's
+coordinates. Add it to the pending destination and clamp to the document.
+A nested view at its destination limit passes the next outward tick to
+its parent. Leave Command, Control and Option gestures to AppKit.
+
+Use the browser wheel curve from `cc/animation/scroll_offset_animation_curve.cc`.
+For a distance of *p* display pixels, take `(14 - p / 60) / 60` seconds,
+clamped to 100–200 ms. Subtract the delivery delay. Start with
+`cubic-bezier(0.42, 0, 0.58, 1)`. On another tick, sample position and
+velocity at its timestamp. Match that velocity with the new curve's
+initial slope. When moving toward the target, limit the duration to
+2.5 times the remaining distance divided by speed.
+
+With Reduce Motion, disabled scroll animation or an offscreen window,
+move immediately. The WheelLine fixture shows both the passive event
+and the resulting offset. Five lines down from the top give
+`deltaY 200, deltaMode 0, scrollTop 200`.
+
 #### Wheel handlers and history swipes
 
 Wheel, history swipe and `navigationHistory` require the native scene
@@ -1541,6 +1566,21 @@ reported key and offset. The navigation inset test moves the live clip
 between updates and trims rows at constant height. It also restores a row
 at 360 after an 80-point trim during a gesture. Release must leave the
 clip at 360.
+
+#### Reading across a width change
+
+When a resting list changes width away from either end, keep its first
+visible text at the same height in the viewport. For a paragraph that
+starts above the clip, follow the character near the horizontal centre
+of the first visible line through wrapping. Use the label's own layout.
+Ignore nested scroll views, and leave a position that the inspector
+reader holds to that reader. Only restore the same mounted label with
+unchanged text and row count. Apply authored positions and explicit
+reveals afterward.
+
+The Mail placement tests narrow and widen one row, rewrap a plain and a
+shaped paragraph, then resize at the end. Check the text position and the
+end on both session owners.
 
 #### Jumping to the end of a list
 
@@ -3399,9 +3439,10 @@ does not establish physical input latency.
 
 ## 11. Drawing and ordering during live scrolling
 
-For wheel events without a gesture phase or momentum, the receiving
-scroll view stays live until 120 ms after the last event. A native
-gesture takes over settlement if it begins during that interval.
+For wheel events without a gesture phase or momentum, keep the receiving
+scroll view live for at least 120 ms after the last event and through
+70 ms after the planned last frame. A native gesture takes over
+settlement if it begins during that interval.
 The navigation check moves the clip eight times inside the quiet
 band and expects one final report.
 
