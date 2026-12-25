@@ -10,7 +10,7 @@ use exact_js_intl_catalogue::catalogue::ResolvedNumberOptions;
 use exact_js_intl_catalogue::{
     CurrencyDisplay, DateComponents, DateTimeOptions, DateTimePattern, FormatPart, IntlCatalogue,
     ListKind, ListWidth, NumberNotation, NumberOptions, NumberStyle, PluralKind, RelativeNumeric,
-    RelativeUnit, RelativeWidth, RoundingMode, StyleLength, TrailingZeroDisplay,
+    RelativeUnit, RelativeWidth, RoundingMode, RoundingPriority, StyleLength, TrailingZeroDisplay,
 };
 use ibex_heap::{CellHeader, CellKind, ElementsKind};
 use ibex_value::{HeapPtr32, Value as JsValue};
@@ -430,22 +430,40 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
     let vm = scope.vm();
     let raw = read_option(vm, vm.root_at(r_opts), INTEGER)?;
     let min_integer_digits = digits(vm, raw, INTEGER, 1.0..=21.0)?.unwrap_or(1);
-    // SetNumberFormatDigitOptions reads both limits before the rounding options.
-    // Keep them rooted until conversion since getters and valueOf can run JS.
-    const MIN: &str = "minimumFractionDigits";
-    const MAX: &str = "maximumFractionDigits";
-    let mut read_limit = |key| {
+    // SetNumberFormatDigitOptions reads every limit before the rounding options and
+    // converts only those that apply. Keep them rooted until conversion since getters
+    // and valueOf can run JS.
+    const LIMITS: [&str; 4] = [
+        "minimumFractionDigits",
+        "maximumFractionDigits",
+        "minimumSignificantDigits",
+        "maximumSignificantDigits",
+    ];
+    let mut limits = [0; LIMITS.len()];
+    for (slot, key) in limits.iter_mut().zip(LIMITS) {
         let vm = scope.vm();
-        read_option(vm, vm.root_at(r_opts), key).map(|v| scope.root(v).index())
-    };
-    let r_min = read_limit(MIN)?;
-    let r_max = read_limit(MAX)?;
+        let value = read_option(vm, vm.root_at(r_opts), key)?;
+        *slot = scope.root(value).index();
+    }
     let vm = scope.vm();
     let rounding_mode = with_opt_str(vm, vm.root_at(r_opts), "roundingMode", |opt| match opt {
         None => Ok(RoundingMode::default()),
         Some(name) => RoundingMode::from_name(name)
             .ok_or_else(|| format!("unsupported NumberFormat roundingMode: {name}")),
     })?;
+    let rounding_priority = with_opt_str(
+        vm,
+        vm.root_at(r_opts),
+        "roundingPriority",
+        |opt| match opt {
+            None | Some("auto") => Ok(RoundingPriority::Auto),
+            Some("morePrecision") => Ok(RoundingPriority::MorePrecision),
+            Some("lessPrecision") => Ok(RoundingPriority::LessPrecision),
+            Some(other) => Err(format!(
+                "unsupported NumberFormat roundingPriority: {other}"
+            )),
+        },
+    )?;
     let trailing_zero_display = with_opt_str(
         vm,
         vm.root_at(r_opts),
@@ -458,8 +476,18 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
             )),
         },
     )?;
-    let min_fraction_digits = digits(vm, vm.root_at(r_min), MIN, 0.0..=100.0)?;
-    let max_fraction_digits = digits(vm, vm.root_at(r_max), MAX, 0.0..=100.0)?;
+    let mut limit =
+        |i: usize, range: RangeInclusive<f64>| digits(vm, vm.root_at(limits[i]), LIMITS[i], range);
+    let min_significant_digits = limit(2, 1.0..=21.0)?;
+    let floor = min_significant_digits.unwrap_or(1);
+    let max_significant_digits = limit(3, floor.into()..=21.0)?;
+    let has_significant = min_significant_digits.or(max_significant_digits).is_some();
+    let (min_fraction_digits, max_fraction_digits) =
+        if has_significant && rounding_priority == RoundingPriority::Auto {
+            (None, None)
+        } else {
+            (limit(0, 0.0..=100.0)?, limit(1, 0.0..=100.0)?)
+        };
     if let (Some(min), Some(max)) = (min_fraction_digits, max_fraction_digits) {
         if min > max {
             return Err(
@@ -483,6 +511,9 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
         min_integer_digits,
         min_fraction_digits,
         max_fraction_digits,
+        min_significant_digits,
+        max_significant_digits,
+        rounding_priority,
         rounding_mode,
         trailing_zero_display,
     })
@@ -664,15 +695,16 @@ fn number_options_object(
             set("currencySign", Text("standard"))?;
         }
     }
-    let min = opts.min_fraction_digits.unwrap_or(0);
-    let max = opts.max_fraction_digits.unwrap_or(0);
-    set("minimumIntegerDigits", Digits(opts.min_integer_digits))?;
-    set("minimumFractionDigits", Digits(min))?;
-    set("maximumFractionDigits", Digits(max))?;
-    let combined = opts.max_fraction_digits.is_none();
-    if combined {
-        set("minimumSignificantDigits", Digits(1))?;
-        set("maximumSignificantDigits", Digits(2))?;
+    for (key, digits) in [
+        ("minimumIntegerDigits", Some(opts.min_integer_digits)),
+        ("minimumFractionDigits", opts.min_fraction_digits),
+        ("maximumFractionDigits", opts.max_fraction_digits),
+        ("minimumSignificantDigits", opts.min_significant_digits),
+        ("maximumSignificantDigits", opts.max_significant_digits),
+    ] {
+        if let Some(digits) = digits {
+            set(key, Digits(digits))?;
+        }
     }
     let compact = match opts.notation {
         NumberNotation::Standard => None,
@@ -694,7 +726,11 @@ fn number_options_object(
     set("signDisplay", Text("auto"))?;
     set("roundingIncrement", Digits(1))?;
     set("roundingMode", Text(opts.rounding_mode.name()))?;
-    let priority = if combined { "morePrecision" } else { "auto" };
+    let priority = match opts.rounding_priority {
+        RoundingPriority::Auto => "auto",
+        RoundingPriority::MorePrecision => "morePrecision",
+        RoundingPriority::LessPrecision => "lessPrecision",
+    };
     set("roundingPriority", Text(priority))?;
     let trailing = match opts.trailing_zero_display {
         TrailingZeroDisplay::Auto => "auto",

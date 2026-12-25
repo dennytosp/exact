@@ -79,3 +79,74 @@ fn minimum_integer_digits_pads_the_rounded_number() {
         if (order.join() !== "convert integer,fraction") throw Error(order.join());
     "#);
 }
+
+#[test]
+fn significant_digits_round_and_pad_in_place_of_fraction_digits() {
+    run(r#"
+        check("en", { maximumSignificantDigits: 3 }, 123456, "123,000");
+        check("en", { maximumSignificantDigits: 3 }, 0.00012345, "0.000123");
+        check("en", { maximumSignificantDigits: 2 }, 0.0996, "0.1");
+        check("en", { minimumSignificantDigits: 3 }, 1, "1.00");
+        check("en", { minimumSignificantDigits: 3 }, 0, "0.00");
+        check("en", { minimumSignificantDigits: 2 }, 1234.56789, "1,234.56789");
+        check("en", { minimumSignificantDigits: 3, maximumSignificantDigits: 3 }, 9.999, "10.0");
+        check("en", { maximumSignificantDigits: 2, roundingMode: "floor" }, -1.21, "-1.3");
+        check("en", { minimumSignificantDigits: 4, trailingZeroDisplay: "stripIfInteger" }, 5, "5");
+        check("en", { style: "percent", maximumSignificantDigits: 2 }, 0.12345, "12%");
+        check("en", { style: "currency", currency: "USD", maximumSignificantDigits: 2 }, 1234.5,
+            "$1,200");
+        check("en", { notation: "compact", maximumSignificantDigits: 3 }, 1234567, "1.23M");
+        check("en", { notation: "compact", maximumSignificantDigits: 3 }, 999950, "1M");
+        check("en", { notation: "compact", minimumSignificantDigits: 3 }, 1000, "1.00K");
+        check("fr", { notation: "compact", compactDisplay: "long", minimumSignificantDigits: 3 },
+            1000, "mille");
+        check("de", { maximumSignificantDigits: 5, maximumFractionDigits: 1 }, 1.23456, "1,2346");
+        resolves({ maximumSignificantDigits: 3, minimumFractionDigits: 2 }, {
+            minimumFractionDigits: undefined, maximumFractionDigits: undefined,
+            minimumSignificantDigits: 1, maximumSignificantDigits: 3, roundingPriority: "auto",
+        });
+        // Limits that do not apply are read but never converted.
+        check("en", { maximumSignificantDigits: 1, maximumFractionDigits: 500 }, 12, "10");
+        for (const digits of [0, 22, NaN]) {
+            rejects({ minimumSignificantDigits: digits });
+            rejects({ maximumSignificantDigits: digits });
+        }
+        rejects({ minimumSignificantDigits: 3, maximumSignificantDigits: 2 });
+    "#);
+}
+
+#[test]
+fn rounding_priority_chooses_between_fraction_and_significant_digits() {
+    run(r#"
+        const both = { maximumFractionDigits: 2, maximumSignificantDigits: 2 };
+        for (const [value, more, less] of [
+            [4.321, "4.32", "4.3"],
+            [0.004321, "0.0043", "0"],
+            [54.321, "54.32", "54"],
+            [0, "0", "0"],
+            [99.999, "100", "100"],
+        ]) {
+            check("en", { ...both, roundingPriority: "morePrecision" }, value, more);
+            check("en", { ...both, roundingPriority: "lessPrecision" }, value, less);
+        }
+        // On a tie more precision pads significant digits and less precision fraction digits.
+        const tie = { minimumFractionDigits: 2, maximumFractionDigits: 2, maximumSignificantDigits: 3 };
+        check("en", { ...tie, roundingPriority: "morePrecision" }, 1, "1");
+        check("en", { ...tie, roundingPriority: "lessPrecision" }, 1, "1.00");
+        check("en", { roundingPriority: "morePrecision" }, 1.23456, "1.23456");
+        check("en", { roundingPriority: "lessPrecision" }, 1.23456, "1.235");
+        check("en", { roundingPriority: "lessPrecision", notation: "compact" }, 1234, "1.234K");
+        resolves({ roundingPriority: "morePrecision" }, {
+            minimumFractionDigits: 0, maximumFractionDigits: 3,
+            minimumSignificantDigits: 1, maximumSignificantDigits: 21,
+            roundingPriority: "morePrecision",
+        });
+        resolves({ notation: "compact" }, {
+            minimumFractionDigits: 0, maximumFractionDigits: 0,
+            minimumSignificantDigits: 1, maximumSignificantDigits: 2,
+            roundingPriority: "morePrecision",
+        });
+        rejects({ roundingPriority: "both" });
+        rejects({ roundingPriority: "morePrecision", maximumFractionDigits: 101 });
+    "#);
+}

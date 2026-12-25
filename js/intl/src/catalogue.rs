@@ -12,10 +12,12 @@ use crate::cache::{
 use crate::datetime::{
     resolve_datetime_fields, DateComponents, DateParts, DateProvider, DateTimePattern,
 };
+use crate::digits::{default_rounded, rounded_decimal, DigitLimits};
+pub use crate::digits::{RoundingMode, RoundingPriority, TrailingZeroDisplay};
 use crate::number_parts::{tagged, NumberParts};
 use crate::FormatPart;
 use chrono_tz::Tz;
-use fixed_decimal::{Decimal, FloatPrecision, Sign, SignedRoundingMode, UnsignedRoundingMode};
+use fixed_decimal::{Decimal, Sign};
 use icu_calendar::Date;
 use icu_casemap::CaseMapper;
 use icu_datetime::fieldsets::enums::CompositeFieldSet;
@@ -75,69 +77,6 @@ pub enum CurrencyDisplay {
     Code,
 }
 
-/// ECMA-402 SetNumberFormatDigitOptions, `roundingMode`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum RoundingMode {
-    Ceil,
-    Floor,
-    Expand,
-    Trunc,
-    HalfCeil,
-    HalfFloor,
-    #[default]
-    HalfExpand,
-    HalfTrunc,
-    HalfEven,
-}
-
-impl RoundingMode {
-    const NAMES: [(&'static str, Self); 9] = [
-        ("ceil", Self::Ceil),
-        ("floor", Self::Floor),
-        ("expand", Self::Expand),
-        ("trunc", Self::Trunc),
-        ("halfCeil", Self::HalfCeil),
-        ("halfFloor", Self::HalfFloor),
-        ("halfExpand", Self::HalfExpand),
-        ("halfTrunc", Self::HalfTrunc),
-        ("halfEven", Self::HalfEven),
-    ];
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::NAMES
-            .into_iter()
-            .find_map(|(s, mode)| (s == name).then_some(mode))
-    }
-
-    pub fn name(self) -> &'static str {
-        Self::NAMES
-            .into_iter()
-            .find_map(|(s, mode)| (mode == self).then_some(s))
-            .expect("every rounding mode has an ECMA-402 name")
-    }
-
-    fn signed(self) -> SignedRoundingMode {
-        match self {
-            Self::Ceil => SignedRoundingMode::Ceil,
-            Self::Floor => SignedRoundingMode::Floor,
-            Self::Expand => SignedRoundingMode::Unsigned(UnsignedRoundingMode::Expand),
-            Self::Trunc => SignedRoundingMode::Unsigned(UnsignedRoundingMode::Trunc),
-            Self::HalfCeil => SignedRoundingMode::HalfCeil,
-            Self::HalfFloor => SignedRoundingMode::HalfFloor,
-            Self::HalfExpand => SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand),
-            Self::HalfTrunc => SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfTrunc),
-            Self::HalfEven => SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfEven),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TrailingZeroDisplay {
-    #[default]
-    Auto,
-    StripIfInteger,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NumberOptions {
     pub style: NumberStyle,
@@ -146,6 +85,9 @@ pub struct NumberOptions {
     pub min_integer_digits: u8,
     pub min_fraction_digits: Option<u8>,
     pub max_fraction_digits: Option<u8>,
+    pub min_significant_digits: Option<u8>,
+    pub max_significant_digits: Option<u8>,
+    pub rounding_priority: RoundingPriority,
     pub rounding_mode: RoundingMode,
     pub trailing_zero_display: TrailingZeroDisplay,
 }
@@ -159,6 +101,9 @@ impl Default for NumberOptions {
             min_integer_digits: 1,
             min_fraction_digits: None,
             max_fraction_digits: None,
+            min_significant_digits: None,
+            max_significant_digits: None,
+            rounding_priority: RoundingPriority::default(),
             rounding_mode: RoundingMode::default(),
             trailing_zero_display: TrailingZeroDisplay::default(),
         }
@@ -370,7 +315,7 @@ impl IntlCatalogue {
     }
 
     /// Combine the cached formatter's locale and currency data with this instance's precision.
-    /// An absent maximum selects compact notation's combined precision rule.
+    /// An absent maximum means that its kind of digits doesn't limit the number.
     pub fn resolve_number_options(
         &mut self,
         locale_tag: &str,
@@ -386,11 +331,7 @@ impl IntlCatalogue {
             }
         }
         options.style = canonical.style.clone();
-        let (min, max) = resolved_fraction_digits(&options, fmt.currency_digits());
-        if max.is_some() {
-            options.min_fraction_digits = Some(min);
-            options.max_fraction_digits = max;
-        }
+        DigitLimits::new(&options, fmt.currency_digits()).store(&mut options);
         Ok(ResolvedNumberOptions {
             locale,
             numbering_system,
@@ -1151,9 +1092,9 @@ impl NumberAffixes {
 
 // ICU marks the amount independently of the locale's digits and separators.
 #[derive(Default)]
-struct NumberPattern {
+pub(crate) struct NumberPattern {
     text: String,
-    number: std::ops::Range<usize>,
+    pub(crate) number: std::ops::Range<usize>,
     fraction_digits: u8,
 }
 
@@ -1164,7 +1105,7 @@ impl NumberPattern {
         sink.write_str(&self.text[self.number.end..])
     }
 
-    fn capture(formatted: impl Writeable) -> Result<Self, String> {
+    pub(crate) fn capture(formatted: impl Writeable) -> Result<Self, String> {
         let mut pattern = Self::default();
         formatted
             .write_to_parts(&mut pattern)
@@ -1206,81 +1147,6 @@ impl PartsWrite for NumberPattern {
         }
         Ok(())
     }
-}
-
-fn resolved_fraction_digits(
-    options: &NumberOptions,
-    currency_digits: Option<u8>,
-) -> (u8, Option<u8>) {
-    let min = options.min_fraction_digits;
-    let max = options.max_fraction_digits;
-    if options.notation != NumberNotation::Standard && min.is_none() && max.is_none() {
-        return (0, None);
-    }
-    let (default_min, default_max) = match (options.notation, currency_digits) {
-        (NumberNotation::Standard, Some(digits)) => (digits, digits),
-        _ if options.style == NumberStyle::Percent => (0, 0),
-        _ => (0, 3),
-    };
-    let max = max.unwrap_or(default_max.max(min.unwrap_or(0)));
-    (min.unwrap_or(default_min.min(max)), Some(max))
-}
-
-/// PluralRules and RelativeTimeFormat share NumberFormat's default digit options.
-fn default_rounded(value: f64) -> Result<Decimal, String> {
-    rounded_decimal(value, &NumberOptions::default(), None, None).map(|(dec, _)| dec)
-}
-
-fn rounded_decimal(
-    value: f64,
-    options: &NumberOptions,
-    compact: Option<&CompactDecimalFormatter>,
-    currency_digits: Option<u8>,
-) -> Result<(Decimal, u8), String> {
-    let mut dec = Decimal::try_from_f64(value, FloatPrecision::RoundTrip)
-        .map_err(|e| format!("invalid decimal {value}: {e}"))?;
-    if options.style == NumberStyle::Percent {
-        // Shift in decimal to avoid binary multiplication error. Drop the shifted leading zero.
-        dec.multiply_pow10(2);
-        dec.trim_start();
-    }
-    let (min, max) = resolved_fraction_digits(options, currency_digits);
-    let magnitude = dec.nonzero_magnitude_start();
-    let mut exponent = compact.map_or(0, |f| f.compact_exponent_for_magnitude(magnitude));
-    // Compact defaults keep the more precise of two significant digits and a whole significand.
-    let position = match max {
-        Some(max) => i16::from(exponent) - i16::from(max),
-        None => i16::from(exponent).min(magnitude - 1),
-    };
-    dec.round_with_mode(position, options.rounding_mode.signed());
-    if let Some(f) = compact {
-        // A carry can change the compact pattern, for example 999.9 to 1K.
-        let rounded_magnitude = dec.nonzero_magnitude_start();
-        if rounded_magnitude != magnitude {
-            exponent = f.compact_exponent_for_magnitude(rounded_magnitude);
-        }
-        dec.multiply_pow10(-i16::from(exponent));
-    }
-    dec.trim_end();
-    if let Some(f) = compact {
-        // Some locales spell out one unit, such as French “mille”. Padding can
-        // select a different plural pattern even though there are no digits to pad.
-        if min > 0 && exponent > 0 && dec == Decimal::from(1) {
-            let one = f
-                .format_with_exponent(&dec, exponent)
-                .map_err(|e| e.to_string())?;
-            if NumberPattern::capture(one)?.number.is_empty() {
-                return Ok((dec, exponent));
-            }
-        }
-    }
-    dec.pad_end(-i16::from(min));
-    if options.trailing_zero_display == TrailingZeroDisplay::StripIfInteger {
-        // ECMA-402 tests the rounded significand, including any change in compact exponent.
-        dec.trim_end_if_integer();
-    }
-    dec.pad_start(options.min_integer_digits.into());
-    Ok((dec, exponent))
 }
 
 fn build_relative_formatter(
@@ -1373,89 +1239,6 @@ fn build_relative_formatter(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn percent_scaling_avoids_binary_float_artifacts_and_applies_before_rounding() {
-        let mut options = NumberOptions {
-            style: NumberStyle::Percent,
-            ..Default::default()
-        };
-        for (value, min, max, expected) in [
-            (0.5, None, None, "50"),
-            (0.14, None, Some(20), "14"),
-            (-0.1234, None, None, "-12"),
-            (0.005, None, None, "1"),
-            (-0.1234, None, Some(2), "-12.34"),
-            (-0.1234, None, Some(1), "-12.3"),
-            (0.005, None, Some(1), "0.5"),
-            (0.5, Some(2), Some(2), "50.00"),
-            (0.12001, None, Some(2), "12"),
-            (12.0, None, None, "1200"),
-        ] {
-            options.min_fraction_digits = min;
-            options.max_fraction_digits = max;
-            let (dec, _) = rounded_decimal(value, &options, None, None).unwrap();
-            assert_eq!(dec.to_string(), expected);
-        }
-    }
-
-    #[test]
-    fn rounding_mode_selects_how_ties_and_non_ties_round() {
-        // Non-ties distinguish directed modes, and both even and odd ties distinguish halfEven.
-        let table = [
-            ("ceil", ["2", "-1", "2", "-1", "3"]),
-            ("floor", ["1", "-2", "1", "-2", "2"]),
-            ("expand", ["2", "-2", "2", "-2", "3"]),
-            ("trunc", ["1", "-1", "1", "-1", "2"]),
-            ("halfCeil", ["1", "-1", "2", "-1", "3"]),
-            ("halfFloor", ["1", "-1", "1", "-2", "2"]),
-            ("halfExpand", ["1", "-1", "2", "-2", "3"]),
-            ("halfTrunc", ["1", "-1", "1", "-1", "2"]),
-            ("halfEven", ["1", "-1", "2", "-2", "2"]),
-        ];
-        for (name, want) in table {
-            let options = NumberOptions {
-                max_fraction_digits: Some(0),
-                rounding_mode: RoundingMode::from_name(name).unwrap(),
-                ..Default::default()
-            };
-            for (value, want) in [1.1, -1.1, 1.5, -1.5, 2.5].into_iter().zip(want) {
-                let (dec, _) = rounded_decimal(value, &options, None, None).unwrap();
-                assert_eq!(dec.to_string(), want, "{name} of {value}");
-            }
-        }
-        assert!(RoundingMode::from_name("bogus").is_none());
-    }
-
-    #[test]
-    fn resolved_fraction_digits_defaults_standard_percent_max_from_min() {
-        let std_default = NumberOptions {
-            style: NumberStyle::Percent,
-            ..Default::default()
-        };
-        assert_eq!(resolved_fraction_digits(&std_default, None), (0, Some(0)));
-
-        let std_min2 = NumberOptions {
-            style: NumberStyle::Percent,
-            min_fraction_digits: Some(2),
-            ..Default::default()
-        };
-        assert_eq!(resolved_fraction_digits(&std_min2, None), (2, Some(2)));
-
-        let std_max1 = NumberOptions {
-            style: NumberStyle::Percent,
-            max_fraction_digits: Some(1),
-            ..Default::default()
-        };
-        assert_eq!(resolved_fraction_digits(&std_max1, None), (0, Some(1)));
-
-        let compact_percent = NumberOptions {
-            style: NumberStyle::Percent,
-            notation: NumberNotation::CompactShort,
-            ..Default::default()
-        };
-        assert_eq!(resolved_fraction_digits(&compact_percent, None), (0, None));
-    }
 
     #[test]
     fn number_options_keeps_style_and_notation_independent() {

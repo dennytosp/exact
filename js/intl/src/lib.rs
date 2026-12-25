@@ -12,6 +12,7 @@ pub mod blob;
 mod cache;
 pub mod catalogue;
 mod datetime;
+mod digits;
 mod number_parts;
 
 pub use blob::{BlobBuilder, PostcardBlobProvider};
@@ -20,7 +21,7 @@ pub use cache::BoundedCache;
 pub use catalogue::{
     CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberNotation,
     NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth,
-    RoundingMode, StyleLength, TrailingZeroDisplay, MAX_FORMATTER_CACHE_ENTRIES,
+    RoundingMode, RoundingPriority, StyleLength, TrailingZeroDisplay, MAX_FORMATTER_CACHE_ENTRIES,
 };
 pub use datetime::{DateComponents, DateTimePattern};
 
