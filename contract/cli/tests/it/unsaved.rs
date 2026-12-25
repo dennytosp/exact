@@ -1,5 +1,6 @@
-//! `build --stdin`, `symbols --stdin` and `check --stdin` read an editor's unsaved buffer as the
-//! named file's text: their output is what the same text saved there gives.
+//! `build --stdin`, `symbols --stdin` and `check --stdin` read an editor's
+//! unsaved buffer as the named file's text: their output is what the same text
+//! saved there gives.
 
 use std::{
     io::Write,
