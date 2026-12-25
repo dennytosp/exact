@@ -193,15 +193,17 @@ fn find_svg_open_tag(mut text: &str) -> Option<&str> {
     }
 }
 
+/// A CSS length as Chrome reads it: ASCII white space around it, none before `px`, and
+/// a number that ends in a digit.
 fn parse_svg_px(raw: &str) -> Option<u32> {
-    let s = raw.trim();
+    let s = raw.trim_matches(|c: char| c.is_ascii_whitespace());
     let num = match s.as_bytes() {
-        [value @ .., b'p' | b'P', b'x' | b'X'] => s[..value.len()].trim_end(),
+        [value @ .., b'p' | b'P', b'x' | b'X'] => &s[..value.len()],
         _ => s,
     };
-    num.bytes()
-        .all(|b| b.is_ascii_digit() || b == b'.')
-        .then_some(())?;
+    (num.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && num.ends_with(|c: char| c.is_ascii_digit()))
+    .then_some(())?;
     let v: f64 = num.parse().ok()?;
     let rounded = v.round();
     ((1.0..=MAX_DIM as f64).contains(&rounded) && (v - rounded).abs() <= 1e-6)
@@ -252,6 +254,9 @@ pub(crate) fn auto_css(plan: &Plan, site: usize, tag: &str) -> String {
 #[cfg(test)]
 #[path = "img_dims_jpeg_tests.rs"]
 mod jpeg_tests;
+#[cfg(test)]
+#[path = "img_dims_header_tests.rs"]
+mod header_tests;
 
 #[cfg(test)]
 mod tests {
