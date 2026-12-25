@@ -5,7 +5,7 @@ fn svg(width: &str, height: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-/// Chrome 159 gives these files a natural size of 300x150: it refuses the lengths.
+/// Chrome 159 refuses the first group of lengths and uses 300 for a width, 150 for a height.
 #[test]
 fn an_svg_length_chrome_refuses_gives_no_size() {
     for (w, h) in [
@@ -84,7 +84,7 @@ fn png(chunks: &[Vec<u8>]) -> Vec<u8> {
 }
 
 /// Chrome 159 swaps the axes of a 40x20 PNG whose `eXIf` before `IDAT` says 5 to 8, and
-/// ignores an `eXIf` after it, as JPEG's Exif is read.
+/// ignores an `eXIf` after it.
 #[test]
 fn a_png_exif_orientation_before_its_data_swaps_the_axes() {
     let idat = chunk(b"IDAT", &[0; 6]);

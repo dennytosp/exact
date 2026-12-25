@@ -33,8 +33,8 @@ fn decode_png(bytes: &[u8]) -> Option<(u32, u32)> {
     oriented((w, h), png_orientation(bytes))
 }
 
-/// The orientation in an `eXIf` chunk before the image data, which Chrome applies;
-/// one after the first `IDAT` it ignores.
+/// The orientation in the first `eXIf` chunk before the image data. Browsers ignore an
+/// `eXIf` after the first `IDAT`.
 fn png_orientation(bytes: &[u8]) -> Option<u16> {
     let mut rest = bytes.get(33..)?;
     loop {
@@ -149,7 +149,8 @@ fn exif_orientation(tiff: &[u8]) -> Option<u16> {
 }
 
 /// Strictly decode `<svg ...>` only when both explicit positive numeric unitless or `px`
-/// `width` AND `height` attributes exist, named in lower case as XML requires. Ignores `viewBox`, `%`, `em`, and missing sizes.
+/// `width` AND `height` attributes exist. Ignores `viewBox`, `%`, `em`, and missing sizes.
+/// XML names are case-sensitive, so `WIDTH` is not `width`.
 fn decode_svg_explicit_px(bytes: &[u8]) -> Option<(u32, u32)> {
     let head_len = bytes.len().min(SVG_HEADER_SCAN_LIMIT);
     let head = std::str::from_utf8(&bytes[..head_len])
