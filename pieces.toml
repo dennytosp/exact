@@ -886,6 +886,7 @@ grow = [
   [3, "Open context menus in a Linux window. An element with `contextmenu` or `contextPopover` answers a right click, the Menu key and Shift+F10 on Linux."],
   [250, "A Linux package builds an app's own data crate with its lock, crates, build script and state, and its receipt names the lock."],
   [3, "say how to open an app that `exact dev --once` built, and stop on a mistake in its own Swift (LLP 1272)."],
+  [1, "exact check without --stdin checks the file it names, not the one --stdin-as gives for stdin's text."],
 ]
 
 [[piece]]

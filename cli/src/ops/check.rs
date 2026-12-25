@@ -194,6 +194,7 @@ pub fn run(request: &Request) -> Outcome {
     });
     let target = request
         .string("stdin-as")
+        .filter(|_| request.flag("stdin"))
         .or(entry.as_deref())
         .or(request.target.as_deref())
         .unwrap_or("app.contract");
