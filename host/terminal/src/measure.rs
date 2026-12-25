@@ -102,6 +102,12 @@ pub(crate) fn rows(
         offset += raw.len() + 1;
         // LF has already been split out, so each ASCII byte is a cluster.
         let ascii = raw.is_ascii();
+        // A line ends where UAX #14 allows (LLP 1211 D2); in ASCII that is after a space.
+        let breaks = (!ascii).then(|| exact_text::linebreak::boundaries(raw));
+        let may_end = move |g: &str, at: usize| match &breaks {
+            Some(breaks) => breaks.binary_search(&at).is_ok(),
+            None => g == " ",
+        };
         let mut next_row = Some(0);
         std::iter::from_fn(move || {
             let mut start = next_row.take()?;
@@ -137,7 +143,7 @@ pub(crate) fn rows(
                 if !trim || g != " " {
                     ink = (end, cols);
                 }
-                if g == " " && (!trim || cols > 1) {
+                if may_end(g, end) && (g != " " || !trim || cols > 1) {
                     space = Some((end, ink));
                 }
             }
@@ -276,6 +282,25 @@ mod tests {
         assert_eq!(wide.len(), 2);
         assert_eq!(wide[0].cols(), 4);
         assert_eq!(wide[1].cols(), 2);
+    }
+
+    /// A line that is not plain ASCII ends where UAX #14 allows: between ideographs or
+    /// emoji after a space, after a hyphen, and never before closing punctuation.
+    #[test]
+    fn a_line_that_is_not_ascii_ends_where_uax14_allows() {
+        fn texts(text: &str, cols: usize) -> Vec<&str> {
+            rows(text, Some(cols), false)
+                .map(|(_, row, _)| row)
+                .collect()
+        }
+        assert_eq!(texts("aa 日本語日本", 8), ["aa 日本", "語日本"]);
+        assert_eq!(texts("aa 😀😀😀😀", 7), ["aa 😀😀", "😀😀"]);
+        assert_eq!(texts("xy 日本。", 7), ["xy 日", "本。"]);
+        assert_eq!(texts("日本 abc def", 7), ["日本", "abc def"]);
+        assert_eq!(texts("日本語日本", 4), ["日本", "語日", "本"]);
+        assert_eq!(texts("本é-x c", 4), ["本é-", "x c"]);
+        assert_eq!(texts("日xb 。x", 6), ["日", "xb 。x"]);
+        assert_eq!(texts("a well-knownxx", 7), ["a", "well-kn", "ownxx"]);
     }
 
     #[test]
