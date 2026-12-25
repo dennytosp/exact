@@ -828,7 +828,7 @@ pub(crate) fn check_text_box(
         let number = |w: &str| w.parse::<f64>().is_ok();
         let words = |s: &str, count: bool| {
             s.split_whitespace()
-                .any(|w| w != "auto" && number(w) == count)
+                .any(|w| !w.eq_ignore_ascii_case("auto") && number(w) == count)
         };
         match a.name.as_str() {
             "markup" => markup = may(&|s, _| s.trim() == "markdown").then_some(a),
@@ -848,7 +848,9 @@ pub(crate) fn check_text_box(
                 count = may(&|s, _| words(s, true)).then_some(a);
                 width = may(&|s, _| words(s, false)).then_some(a);
             }
-            "column-count" => count = may(&|s, _| s.trim() != "auto").then_some(a),
+            "column-count" => {
+                count = may(&|s, _| !s.trim().eq_ignore_ascii_case("auto")).then_some(a)
+            }
             "column-width" => width = may(&|s, _| s.trim() != "auto").then_some(a),
             "display" => {
                 display = may(&|s, _| {
