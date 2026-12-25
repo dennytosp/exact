@@ -30,6 +30,16 @@ fn a_private_name_spelled_as_a_keyword_is_an_operand() {
         ));
     }
     refuses_eval("class A { #x = 4; m() { return this.#x / eval(\"2\") / 1; } }");
+    for name in ["x", "return", "in", "of", "yield", "await"] {
+        let src = format!(
+            "export class A {{ #{name} = Math.abs; async m(k) {{ return this.#{name}[k]; }} }}"
+        );
+        let report = admit(&src, ModuleOrigin::AppAuthored);
+        assert!(
+            report.findings.iter().any(|f| f.symbol == "[<dynamic>]"),
+            "{src}: {report:?}"
+        );
+    }
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
         let report = admit(
             "export class A { #return = 4; m() { return this.#return / 2; } }",
@@ -46,6 +56,9 @@ fn a_for_await_header_ends_before_a_statement() {
         "export async function f(y) { for await (const x of y) /'/; return eval(\"40+2\"); //'\n}\n",
     );
     refuses_eval("export const y = [1];\nfor (const x of y) /'/; eval(\"40+2\"); //'\n");
+    // A property named `for` can end the line before an await expression.
+    refuses_eval("const a = { for: 8 }, x = 2;\na.for\nawait (x) / eval(\"2\") / 1;");
+    refuses_eval("class A { #for = 8; async m(x) { this.#for\nawait (x) / eval(\"2\") / 1; } }");
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
         let src = "export async function f(y) { let n = 0; for await (const x of y) /x/.test(x) && n++; return n; }";
         assert!(admit(src, origin).passed(), "{origin:?}");
