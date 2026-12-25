@@ -150,3 +150,44 @@ fn rounding_priority_chooses_between_fraction_and_significant_digits() {
         rejects({ roundingPriority: "morePrecision", maximumFractionDigits: 101 });
     "#);
 }
+
+#[test]
+fn sign_display_selects_which_numbers_carry_a_sign() {
+    run(r#"
+        const values = [5, -5, 0, -0, 0.4, -0.4, NaN, Infinity, -Infinity];
+        for (const [signDisplay, expected] of [
+            ["auto", ["5", "-5", "0", "-0", "0", "-0", "NaN", "∞", "-∞"]],
+            ["never", ["5", "5", "0", "0", "0", "0", "NaN", "∞", "∞"]],
+            ["always", ["+5", "-5", "+0", "-0", "+0", "-0", "+NaN", "+∞", "-∞"]],
+            ["exceptZero", ["+5", "-5", "0", "0", "0", "0", "NaN", "+∞", "-∞"]],
+            ["negative", ["5", "-5", "0", "0", "0", "0", "NaN", "∞", "-∞"]],
+        ]) {
+            const options = { signDisplay, maximumFractionDigits: 0 };
+            values.forEach((value, i) => check("en", options, value, expected[i]));
+            const percent = { ...options, style: "percent" };
+            values.forEach((value, i) => check("en", percent, value / 100, expected[i] + "%"));
+            const euro = { ...options, style: "currency", currency: "EUR" };
+            values.forEach((value, i) =>
+                check("en", euro, value, expected[i].replace(/[^+-]/, "€$&")));
+            resolves({ signDisplay }, { signDisplay });
+        }
+        const always = { signDisplay: "always" };
+        check("en", { ...always, notation: "compact" }, 1200, "+1.2K");
+        check("de", { ...always, style: "percent" }, 0.12, "+12\u00a0%");
+        check("de", { ...always, style: "currency", currency: "EUR" }, 5, "+5,00\u00a0€");
+        check("nl", { ...always, style: "currency", currency: "EUR" }, 5, "€\u00a0+5,00");
+        check("ar-EG", always, 5, "\u061c+٥");
+        for (const [locale, options, expected] of [
+            ["en", {}, "plusSign:+ integer:5"],
+            ["ar-EG", {}, "literal:\u061c plusSign:+ integer:٥"],
+            ["en", { style: "percent" }, "plusSign:+ integer:500 percentSign:%"],
+            ["nl", { style: "currency", currency: "EUR", maximumFractionDigits: 0 },
+                "currency:€ literal:\u00a0 plusSign:+ integer:5"],
+        ]) {
+            const actual = new Intl.NumberFormat(locale, { ...always, ...options })
+                .formatToParts(5).map(p => `${p.type}:${p.value}`).join(" ");
+            if (actual !== expected) throw Error(actual);
+        }
+        rejects({ signDisplay: "positive" });
+    "#);
+}

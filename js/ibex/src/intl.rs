@@ -10,7 +10,8 @@ use exact_js_intl_catalogue::catalogue::ResolvedNumberOptions;
 use exact_js_intl_catalogue::{
     CurrencyDisplay, DateComponents, DateTimeOptions, DateTimePattern, FormatPart, IntlCatalogue,
     ListKind, ListWidth, NumberNotation, NumberOptions, NumberStyle, PluralKind, RelativeNumeric,
-    RelativeUnit, RelativeWidth, RoundingMode, RoundingPriority, StyleLength, TrailingZeroDisplay,
+    RelativeUnit, RelativeWidth, RoundingMode, RoundingPriority, SignDisplay, StyleLength,
+    TrailingZeroDisplay,
 };
 use ibex_heap::{CellHeader, CellKind, ElementsKind};
 use ibex_value::{HeapPtr32, Value as JsValue};
@@ -504,10 +505,16 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
     } else {
         NumberNotation::Standard
     };
+    let use_grouping = read_opt_bool(vm, vm.root_at(r_opts), "useGrouping")?.unwrap_or(true);
+    let sign_display = with_opt_str(vm, vm.root_at(r_opts), "signDisplay", |opt| match opt {
+        None => Ok(SignDisplay::default()),
+        Some(name) => SignDisplay::from_name(name)
+            .ok_or_else(|| format!("unsupported NumberFormat signDisplay: {name}")),
+    })?;
     Ok(NumberOptions {
         style,
         notation,
-        use_grouping: read_opt_bool(vm, vm.root_at(r_opts), "useGrouping")?.unwrap_or(true),
+        use_grouping,
         min_integer_digits,
         min_fraction_digits,
         max_fraction_digits,
@@ -516,6 +523,7 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
         rounding_priority,
         rounding_mode,
         trailing_zero_display,
+        sign_display,
     })
 }
 
@@ -723,7 +731,7 @@ fn number_options_object(
     } else {
         set("notation", Text("standard"))?;
     }
-    set("signDisplay", Text("auto"))?;
+    set("signDisplay", Text(opts.sign_display.name()))?;
     set("roundingIncrement", Digits(1))?;
     set("roundingMode", Text(opts.rounding_mode.name()))?;
     let priority = match opts.rounding_priority {

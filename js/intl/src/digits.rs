@@ -78,6 +78,49 @@ pub enum RoundingPriority {
     LessPrecision,
 }
 
+/// ECMA-402 `signDisplay`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SignDisplay {
+    #[default]
+    Auto,
+    Never,
+    Always,
+    ExceptZero,
+    Negative,
+}
+
+impl SignDisplay {
+    const NAMES: [(&'static str, Self); 5] = [
+        ("auto", Self::Auto),
+        ("never", Self::Never),
+        ("always", Self::Always),
+        ("exceptZero", Self::ExceptZero),
+        ("negative", Self::Negative),
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::NAMES
+            .into_iter()
+            .find_map(|(s, display)| (s == name).then_some(display))
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::NAMES[self as usize].0
+    }
+}
+
+impl From<SignDisplay> for fixed_decimal::SignDisplay {
+    fn from(display: SignDisplay) -> Self {
+        match display {
+            SignDisplay::Auto => Self::Auto,
+            SignDisplay::Never => Self::Never,
+            SignDisplay::Always => Self::Always,
+            SignDisplay::ExceptZero => Self::ExceptZero,
+            SignDisplay::Negative => Self::Negative,
+        }
+    }
+}
+
 /// The minimum and maximum digits of each kind that limits a number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DigitLimits {

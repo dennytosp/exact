@@ -65,7 +65,7 @@ impl fmt::Write for NumberParts {
         match self.current {
             // The cached negative currency pattern includes its sign in the affix.
             "currency" => {
-                if let Some((at, minus)) = text.match_indices(['-', '−']).next() {
+                if let Some((at, minus)) = text.match_indices(is_minus).next() {
                     self.label(&text[..at]);
                     self.push("minusSign", minus);
                     self.label(&text[at + minus.len()..]);
@@ -73,7 +73,7 @@ impl fmt::Write for NumberParts {
                     self.label(text);
                 }
             }
-            "compact" | "minusSign" | "percentSign" => self.label(text),
+            "compact" | "minusSign" | "plusSign" | "percentSign" => self.label(text),
             _ => self.push(self.current, text),
         }
         Ok(())
@@ -93,6 +93,10 @@ impl PartsWrite for NumberParts {
         self.current = previous;
         result
     }
+}
+
+pub(crate) fn is_minus(c: char) -> bool {
+    matches!(c, '-' | '−')
 }
 
 // Direction marks surround signs and currency symbols in bidirectional text.

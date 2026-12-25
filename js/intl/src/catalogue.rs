@@ -13,8 +13,8 @@ use crate::datetime::{
     resolve_datetime_fields, DateComponents, DateParts, DateProvider, DateTimePattern,
 };
 use crate::digits::{default_rounded, rounded_decimal, DigitLimits};
-pub use crate::digits::{RoundingMode, RoundingPriority, TrailingZeroDisplay};
-use crate::number_parts::{tagged, NumberParts};
+pub use crate::digits::{RoundingMode, RoundingPriority, SignDisplay, TrailingZeroDisplay};
+use crate::number_parts::{is_minus, tagged, NumberParts};
 use crate::FormatPart;
 use chrono_tz::Tz;
 use fixed_decimal::{Decimal, Sign};
@@ -90,6 +90,7 @@ pub struct NumberOptions {
     pub rounding_priority: RoundingPriority,
     pub rounding_mode: RoundingMode,
     pub trailing_zero_display: TrailingZeroDisplay,
+    pub sign_display: SignDisplay,
 }
 
 impl Default for NumberOptions {
@@ -106,6 +107,7 @@ impl Default for NumberOptions {
             rounding_priority: RoundingPriority::default(),
             rounding_mode: RoundingMode::default(),
             trailing_zero_display: TrailingZeroDisplay::default(),
+            sign_display: SignDisplay::default(),
         }
     }
 }
@@ -1009,17 +1011,28 @@ impl CachedNumberFmt {
         options: &NumberOptions,
         sink: &mut impl PartsWrite,
     ) -> Result<(), String> {
-        let negative = !value.is_nan() && value.is_sign_negative();
         if !value.is_finite() {
+            // SignDisplay counts NaN as a zero that is never negative.
+            let mut number = Decimal::from(i32::from(!value.is_nan()));
+            if value == f64::NEG_INFINITY {
+                number.set_sign(Sign::Negative);
+            }
+            number.apply_sign_display(options.sign_display.into());
+            let sign = number.sign();
             let token = if value.is_nan() {
                 tagged("nan", "NaN")
             } else {
                 tagged("infinity", "∞")
             };
-            if negative && matches!(self.affixes, NumberAffixes::Decimal) {
+            let part = match sign {
+                Sign::None => None,
+                Sign::Negative => Some(parts::MINUS_SIGN),
+                Sign::Positive => Some(parts::PLUS_SIGN),
+            };
+            if let (Some(part), NumberAffixes::Decimal) = (part, &self.affixes) {
                 // Decimal signs belong to the digit formatter. Signed zero supplies
                 // the localized sign and direction marks without a compact label.
-                let zero = Decimal::from(0).with_sign(Sign::Negative);
+                let zero = Decimal::from(0).with_sign(sign);
                 let pattern = match &self.digits {
                     NumberDigits::Standard(f) => NumberPattern::capture(f.format(&zero))?,
                     NumberDigits::Compact(f) => NumberPattern::capture(
@@ -1028,12 +1041,12 @@ impl CachedNumberFmt {
                     )?,
                 };
                 return sink
-                    .with_part(parts::MINUS_SIGN, |w| pattern.write(&token, w))
+                    .with_part(part, |w| pattern.write(&token, w))
                     .map_err(|e| e.to_string());
             }
             return self
                 .affixes
-                .write(token, negative, sink)
+                .write(token, sign, sink)
                 .map_err(|e| e.to_string());
         }
         let compact = match &self.digits {
@@ -1041,17 +1054,18 @@ impl CachedNumberFmt {
             NumberDigits::Compact(f) => Some(f),
         };
         let (mut dec, exponent) = rounded_decimal(value, options, compact, self.currency_digits())?;
+        dec.apply_sign_display(options.sign_display.into());
+        let sign = dec.sign();
         if !matches!(self.affixes, NumberAffixes::Decimal) {
             dec.set_sign(Sign::None);
         }
         match &self.digits {
-            NumberDigits::Standard(f) => self.affixes.write(f.format(&dec), negative, sink),
+            NumberDigits::Standard(f) => self.affixes.write(f.format(&dec), sign, sink),
             NumberDigits::Compact(f) => {
                 let formatted = f
                     .format_with_exponent(&dec, exponent)
                     .map_err(|e| e.to_string())?;
-                self.affixes
-                    .write(tagged("compact", formatted), negative, sink)
+                self.affixes.write(tagged("compact", formatted), sign, sink)
             }
         }
         .map_err(|e| e.to_string())
@@ -1059,33 +1073,30 @@ impl CachedNumberFmt {
 }
 
 impl NumberAffixes {
-    fn write(
-        &self,
-        number: impl Writeable,
-        negative: bool,
-        sink: &mut impl PartsWrite,
-    ) -> fmt::Result {
+    fn write(&self, number: impl Writeable, sign: Sign, sink: &mut impl PartsWrite) -> fmt::Result {
         match self {
             Self::Decimal => number.write_to_parts(sink),
             Self::Percent(payload) => {
                 let ess = payload.get();
-                if negative {
-                    ess.signed_pattern
-                        .interpolate((number, tagged("minusSign", &ess.minus_sign)))
-                        .write_to_parts(sink)
-                } else {
-                    ess.unsigned_pattern
-                        .interpolate([number])
-                        .write_to_parts(sink)
-                }
+                let sign = match sign {
+                    Sign::None => {
+                        return ess
+                            .unsigned_pattern
+                            .interpolate([number])
+                            .write_to_parts(sink)
+                    }
+                    Sign::Negative => tagged("minusSign", &ess.minus_sign),
+                    Sign::Positive => tagged("plusSign", &ess.plus_sign),
+                };
+                ess.signed_pattern
+                    .interpolate((number, sign))
+                    .write_to_parts(sink)
             }
-            Self::Currency {
-                positive,
-                negative: minus,
-            } => {
-                let pattern = if negative { minus } else { positive };
-                pattern.write(number, sink)
-            }
+            Self::Currency { positive, negative } => match sign {
+                Sign::None => positive.write(number, sink),
+                Sign::Negative => negative.write(number, sink),
+                Sign::Positive => negative.write_plus(number, sink),
+            },
         }
     }
 }
@@ -1103,6 +1114,21 @@ impl NumberPattern {
         sink.write_str(&self.text[..self.number.start])?;
         number.write_to_parts(sink)?;
         sink.write_str(&self.text[self.number.end..])
+    }
+
+    // A plus sign takes the place of the minus sign in a negative currency pattern.
+    fn write_plus(&self, number: impl Writeable, sink: &mut impl PartsWrite) -> fmt::Result {
+        let affix = |text: &str, sink: &mut _| match text.split_once(is_minus) {
+            Some((before, after)) => {
+                fmt::Write::write_str(sink, before)?;
+                PartsWrite::with_part(sink, parts::PLUS_SIGN, |w| fmt::Write::write_str(w, "+"))?;
+                fmt::Write::write_str(sink, after)
+            }
+            None => fmt::Write::write_str(sink, text),
+        };
+        affix(&self.text[..self.number.start], sink)?;
+        number.write_to_parts(sink)?;
+        affix(&self.text[self.number.end..], sink)
     }
 
     pub(crate) fn capture(formatted: impl Writeable) -> Result<Self, String> {
