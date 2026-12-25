@@ -117,6 +117,10 @@ fn transactional_fact(plan: &Plan) -> bool {
         || (crate::projection::nodes::controlled(plan)
             && (!crate::control::admission::outside(plan)
                 || crate::active::events::reach::enabled(plan)))
+        // The resource script has no routes, and a list without a window selects no routed script.
+        || plan.router.is_some()
+            && crate::active::events::reach::enabled(plan)
+            && !crate::routes::enabled(plan)
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
@@ -344,7 +348,12 @@ impl<'a> NodeContext<'a> {
         let has_color = mode::style(plan, &node, StyleId::TextColor)
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));
         let implied = demand.reads && !has_color;
-        let fallback = if pressable { "unset" } else { "revert-layer" };
+        let inherits = crate::projection::nodes::inherits_ink(plan, id, &node, tag);
+        let fallback = if pressable || inherits {
+            "unset"
+        } else {
+            "revert-layer"
+        };
         let mut base = String::new();
         if pressable {
             attrs.push("type:\"button\"".into());
@@ -360,6 +369,8 @@ impl<'a> NodeContext<'a> {
             base.push_str(&mode::boundary_ink(plan, &tuples, ink, fallback, census));
         } else if implied {
             base.push_str(&format!("color:var({ink},{fallback});"));
+        } else if inherits {
+            base.push_str("color:inherit;");
         }
         if !base.is_empty() {
             style_parts.static_css.push(quote(&base));
