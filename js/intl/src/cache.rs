@@ -132,7 +132,7 @@ pub(crate) fn hash_number_key(locale: &str, options: &NumberOptions) -> u64 {
     let mut h = fnv_str(FNV_OFFSET, locale);
     let notation = canonical_notation(&options.style, options.notation);
     h = fnv_u8(h, notation as u8);
-    h = fnv_u8(h, u8::from(options.use_grouping));
+    h = fnv_u8(h, options.use_grouping as u8);
     match &options.style {
         NumberStyle::Decimal => fnv_u8(h, 0),
         NumberStyle::Percent => fnv_u8(h, 1),

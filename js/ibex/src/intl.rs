@@ -8,10 +8,10 @@ use crate::host::{borrow_vm_str, TurnCounters};
 use exact_js_api::RuntimeFault;
 use exact_js_intl_catalogue::catalogue::ResolvedNumberOptions;
 use exact_js_intl_catalogue::{
-    CurrencyDisplay, DateComponents, DateTimeOptions, DateTimePattern, FormatPart, IntlCatalogue,
-    ListKind, ListWidth, NumberNotation, NumberOptions, NumberStyle, PluralKind, RelativeNumeric,
-    RelativeUnit, RelativeWidth, RoundingMode, RoundingPriority, SignDisplay, StyleLength,
-    TrailingZeroDisplay,
+    CurrencyDisplay, DateComponents, DateTimeOptions, DateTimePattern, FormatPart, Grouping,
+    IntlCatalogue, ListKind, ListWidth, NumberNotation, NumberOptions, NumberStyle, PluralKind,
+    RelativeNumeric, RelativeUnit, RelativeWidth, RoundingMode, RoundingPriority, SignDisplay,
+    StyleLength, TrailingZeroDisplay,
 };
 use ibex_heap::{CellHeader, CellKind, ElementsKind};
 use ibex_value::{HeapPtr32, Value as JsValue};
@@ -302,23 +302,35 @@ fn read_opt_str(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<String>,
     }))
 }
 
-fn read_opt_bool(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<bool>, JsValue> {
-    let val = read_option(vm, opts, key)?;
-    if val.is_undefined() {
-        return Ok(None);
-    }
-    let truthy = if let Some(b) = val.as_bool() {
-        b
-    } else if val.is_null() {
-        false
-    } else if let Some(n) = val.as_f64() {
-        n != 0.0 && !n.is_nan()
-    } else if let Some(p) = val.as_ptr().filter(|_| val.is_string()) {
-        unsafe { ibex_vm::string::string_parts(&vm.heap, p).2 != 0 }
+/// ECMA-402 GetBooleanOrStringNumberFormatOption for `useGrouping`.
+fn read_grouping(vm: &mut Vm, opts: JsValue, compact: bool) -> Result<Grouping, JsValue> {
+    let default = if compact {
+        Grouping::Min2
     } else {
-        true
+        Grouping::Auto
     };
-    Ok(Some(truthy))
+    let val = read_option(vm, opts, "useGrouping")?;
+    if val.is_undefined() {
+        return Ok(default);
+    }
+    if val.as_bool() == Some(true) {
+        return Ok(Grouping::Always);
+    }
+    // `val` was just read from the live heap and nothing has allocated since.
+    if !unsafe { ibex_vm::string::value_to_bool(vm.heap.cage_base(), val) } {
+        return Ok(Grouping::Never);
+    }
+    let name = match read_str(vm, val) {
+        Some(s) => s,
+        None => to_string_val(vm, val)?,
+    };
+    // The strings are not the booleans. They select the default.
+    if matches!(name.as_str(), "true" | "false") {
+        return Ok(default);
+    }
+    Grouping::from_name(&name).ok_or_else(|| {
+        vm.make_range_error(&format!("unsupported NumberFormat useGrouping: {name}"))
+    })
 }
 
 fn digits(
@@ -505,7 +517,7 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
     } else {
         NumberNotation::Standard
     };
-    let use_grouping = read_opt_bool(vm, vm.root_at(r_opts), "useGrouping")?.unwrap_or(true);
+    let use_grouping = read_grouping(vm, vm.root_at(r_opts), is_compact)?;
     let sign_display = with_opt_str(vm, vm.root_at(r_opts), "signDisplay", |opt| match opt {
         None => Ok(SignDisplay::default()),
         Some(name) => SignDisplay::from_name(name)
@@ -719,11 +731,7 @@ fn number_options_object(
         NumberNotation::CompactShort => Some("short"),
         NumberNotation::CompactLong => Some("long"),
     };
-    let grouping = match (opts.use_grouping, compact) {
-        (false, _) => Disabled,
-        (true, None) => Text("auto"),
-        (true, Some(_)) => Text("min2"),
-    };
+    let grouping = opts.use_grouping.name().map_or(Disabled, Text);
     set("useGrouping", grouping)?;
     if let Some(display) = compact {
         set("notation", Text("compact"))?;

@@ -13,13 +13,14 @@ mod cache;
 pub mod catalogue;
 mod datetime;
 mod digits;
+mod grouping;
 mod number_parts;
 
 pub use blob::{BlobBuilder, PostcardBlobProvider};
 #[doc(hidden)]
 pub use cache::BoundedCache;
 pub use catalogue::{
-    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberNotation,
+    CurrencyDisplay, DateTimeOptions, Grouping, IntlCatalogue, ListKind, ListWidth, NumberNotation,
     NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth,
     RoundingMode, RoundingPriority, SignDisplay, StyleLength, TrailingZeroDisplay,
     MAX_FORMATTER_CACHE_ENTRIES,

@@ -14,6 +14,8 @@ use crate::datetime::{
 };
 use crate::digits::{default_rounded, rounded_decimal, DigitLimits};
 pub use crate::digits::{RoundingMode, RoundingPriority, SignDisplay, TrailingZeroDisplay};
+pub use crate::grouping::Grouping;
+use crate::grouping::GroupingProvider;
 use crate::number_parts::{is_minus, tagged, NumberParts};
 use crate::FormatPart;
 use chrono_tz::Tz;
@@ -23,9 +25,6 @@ use icu_casemap::CaseMapper;
 use icu_datetime::fieldsets::enums::CompositeFieldSet;
 use icu_datetime::input::{DateTime, Time, ZonedDateTime};
 use icu_datetime::{DateTimeFormatter, FormattedDateTime};
-use icu_decimal::options::{
-    CompactDecimalFormatterOptions, DecimalFormatterOptions, GroupingStrategy,
-};
 use icu_decimal::{parts, CompactDecimalFormatter, DecimalFormatter};
 use icu_experimental::dimension::currency::formatter::CurrencyFormatter;
 use icu_experimental::dimension::currency::options::CurrencyFormatterOptions;
@@ -81,7 +80,7 @@ pub enum CurrencyDisplay {
 pub struct NumberOptions {
     pub style: NumberStyle,
     pub notation: NumberNotation,
-    pub use_grouping: bool,
+    pub use_grouping: Grouping,
     pub min_integer_digits: u8,
     pub min_fraction_digits: Option<u8>,
     pub max_fraction_digits: Option<u8>,
@@ -98,7 +97,7 @@ impl Default for NumberOptions {
         Self {
             style: NumberStyle::Decimal,
             notation: NumberNotation::Standard,
-            use_grouping: true,
+            use_grouping: Grouping::default(),
             min_integer_digits: 1,
             min_fraction_digits: None,
             max_fraction_digits: None,
@@ -461,41 +460,36 @@ impl IntlCatalogue {
         locale: &Locale,
         options: &NumberOptions,
     ) -> Result<CachedNumberFmt, String> {
-        let mut dec_opts = DecimalFormatterOptions::default();
-        dec_opts.grouping_strategy = Some(if options.use_grouping {
-            GroupingStrategy::Auto
-        } else {
-            GroupingStrategy::Never
-        });
-        let mut compact_opts = CompactDecimalFormatterOptions::default();
-        if !options.use_grouping {
-            compact_opts.grouping_strategy = Some(GroupingStrategy::Never);
-        }
+        let compact = options.notation != NumberNotation::Standard;
+        let grouping = options.use_grouping.strategy(compact);
         let data = FormatterData {
             provider: &self.provider,
             numbering_system: Cell::new(None),
         };
+        let source = GroupingProvider {
+            data: data.as_deserializing(),
+            grouping: options.use_grouping,
+        };
         let digits = match options.notation {
             NumberNotation::Standard => {
-                let f =
-                    DecimalFormatter::try_new_with_buffer_provider(&data, locale.into(), dec_opts)
-                        .map_err(|e| format!("DecimalFormatter({locale}): {e}"))?;
+                let f = DecimalFormatter::try_new_unstable(&source, locale.into(), grouping.into())
+                    .map_err(|e| format!("DecimalFormatter({locale}): {e}"))?;
                 NumberDigits::Standard(f)
             }
             NumberNotation::CompactShort => {
-                let f = CompactDecimalFormatter::try_new_short_with_buffer_provider(
-                    &data,
+                let f = CompactDecimalFormatter::try_new_short_unstable(
+                    &source,
                     locale.into(),
-                    compact_opts,
+                    grouping.into(),
                 )
                 .map_err(|e| format!("CompactDecimalFormatter short({locale}): {e}"))?;
                 NumberDigits::Compact(f)
             }
             NumberNotation::CompactLong => {
-                let f = CompactDecimalFormatter::try_new_long_with_buffer_provider(
-                    &data,
+                let f = CompactDecimalFormatter::try_new_long_unstable(
+                    &source,
                     locale.into(),
-                    compact_opts,
+                    grouping.into(),
                 )
                 .map_err(|e| format!("CompactDecimalFormatter long({locale}): {e}"))?;
                 NumberDigits::Compact(f)

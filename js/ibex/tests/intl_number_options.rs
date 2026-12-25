@@ -34,7 +34,7 @@ function rejects(options, error = RangeError) {
 
 fn run(body: &str) {
     let blob = pack_base(&PackFilter {
-        locales: Some(&["en", "de", "fr", "nl", "pl", "ar-EG"]),
+        locales: Some(&["en", "de", "fr", "nl", "es", "pl", "ar-EG"]),
         calendars: Some(&["gregory"]),
     })
     .unwrap();
@@ -189,5 +189,39 @@ fn sign_display_selects_which_numbers_carry_a_sign() {
             if (actual !== expected) throw Error(actual);
         }
         rejects({ signDisplay: "positive" });
+    "#);
+}
+
+#[test]
+fn use_grouping_overrides_the_locale_minimum() {
+    run(r#"
+        // Spanish and Polish leave four digits together unless grouping is always on.
+        for (const [useGrouping, en, es, pl, compact, resolved] of [
+            [undefined, "1,234.5", "1234,5", "1234,5", "1234T", "auto"],
+            ["auto", "1,234.5", "1234,5", "1234,5", "1234T", "auto"],
+            ["true", "1,234.5", "1234,5", "1234,5", "1234T", "auto"],
+            ["false", "1,234.5", "1234,5", "1234,5", "1234T", "auto"],
+            [true, "1,234.5", "1.234,5", "1\u00a0234,5", "1,234T", "always"],
+            ["always", "1,234.5", "1.234,5", "1\u00a0234,5", "1,234T", "always"],
+            ["min2", "1234.5", "1234,5", "1234,5", "1234T", "min2"],
+            [false, "1234.5", "1234,5", "1234,5", "1234T", false],
+            [null, "1234.5", "1234,5", "1234,5", "1234T", false],
+            ["", "1234.5", "1234,5", "1234,5", "1234T", false],
+            [0, "1234.5", "1234,5", "1234,5", "1234T", false],
+            [0n, "1234.5", "1234,5", "1234,5", "1234T", false],
+        ]) {
+            check("en", { useGrouping }, 1234.5, en);
+            check("es", { useGrouping }, 1234.5, es);
+            check("pl", { useGrouping }, 1234.5, pl);
+            check("en", { useGrouping, notation: "compact" }, 1234e12, compact);
+            check("en", { useGrouping, minimumFractionDigits: 0 }, 12345,
+                resolved === false ? "12345" : "12,345");
+            resolves({ useGrouping }, { useGrouping: resolved });
+        }
+        check("es", { useGrouping: true, style: "currency", currency: "EUR" }, 1234.5,
+            "1.234,50\u00a0€");
+        check("es", { useGrouping: true, style: "percent" }, 12.34, "1.234\u00a0%");
+        resolves({ notation: "compact" }, { useGrouping: "min2" });
+        for (const useGrouping of ["on", 1, {}]) rejects({ useGrouping });
     "#);
 }
