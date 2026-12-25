@@ -58,7 +58,7 @@ pub fn cluster_cols(g: &str) -> usize {
     let w = UnicodeWidthStr::width(g);
     if w > 0 {
         w.min(2)
-    } else if g.chars().any(|c| !c.is_control() && c as u32 >= 0x1F300) {
+    } else if g.chars().any(|c| (0x1F300..0xE0000).contains(&(c as u32))) {
         2
     } else {
         0
@@ -321,6 +321,27 @@ mod tests {
         assert_eq!(texts("aa 日本 x", 7), ["aa 日本", "x"]);
         let kept = rows("ab cd", Some(2), true).map(|(_, row, _)| row);
         assert_eq!(kept.collect::<Vec<_>>(), ["ab", " ", "cd"]);
+    }
+
+    /// Tag characters and the variation selectors of plane 14 are default ignorable
+    /// (UAX #11): alone they take no column, and an emoji the width table omits takes two.
+    #[test]
+    fn plane_fourteen_marks_take_no_column() {
+        for g in [
+            "\u{E0100}",
+            "\u{E01EF}",
+            "\u{E0020}",
+            "\u{E007F}",
+            "\u{E0001}",
+        ] {
+            assert_eq!(cluster_cols(g), 0, "{g:?}");
+        }
+        assert_eq!(rows("\u{E0100}ab", None, false).next().unwrap().2, 2);
+        assert_eq!(cluster_cols("👨\u{200D}👩\u{200D}👧"), 2);
+        assert_eq!(
+            cluster_cols("🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"),
+            2
+        );
     }
 
     #[test]
