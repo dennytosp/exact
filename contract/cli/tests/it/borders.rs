@@ -679,6 +679,10 @@ fn shorthand_widths_and_column_keywords_ignore_case() {
         ("border=\"2PT solid red\"", "border=\"2pt solid red\""),
         ("border=\"0PX\"", "border=\"0px\""),
         (
+            "border=\"-EXACT-HAIRLINE solid red\"",
+            "border=\"-exact-hairline solid red\"",
+        ),
+        (
             "border-top=\"1Px solid red\"",
             "border-top=\"1px solid red\"",
         ),
@@ -696,6 +700,9 @@ fn shorthand_widths_and_column_keywords_ignore_case() {
             "column-rule-width=\"thin\" columns=\"2\"",
         ),
         ("column-count=\"AUTO\"", "column-count=\"auto\""),
+        ("columns=\"AUTO 2\"", "columns=\"auto 2\""),
+        ("columns=\"AUTO AUTO\"", "columns=\"auto auto\""),
+        ("columns=\"100PX AUTO\"", "columns=\"100px auto\""),
     ];
     let mut src = String::from("component A:\n  view:\n    column:\n");
     for (i, (upper, lower)) in pairs.iter().enumerate() {

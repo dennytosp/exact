@@ -292,12 +292,10 @@ fn border(name: &str, text: &str, span: Span) -> Result<[Expr; 3], LowerError> {
             || exact_num::css_f32(lower.strip_suffix("px").or_else(|| lower.strip_suffix("pt")).unwrap_or(&lower))
                 .is_some_and(|x| x >= 0.0 && (x == 0.0 || lower.ends_with(['x', 't'])))
         {
-            // A unit is ASCII case-insensitive (CSS Values 4 §6); a theme length keeps its name.
             let value = match lower.as_str() {
                 "thin" => "1px",
                 "medium" => "3px",
                 "thick" => "5px",
-                _ if exact_kernel_style::style::relative::named_length(word).is_some() => word,
                 _ => &lower,
             };
             if width.replace(value.into()).is_some() {
@@ -385,7 +383,8 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
     let mut autos = 0;
     let parts = words(text);
     for word in &parts {
-        if *word == "auto" {
+        let lower = word.to_ascii_lowercase();
+        if lower == "auto" {
             autos += 1;
         } else if let Ok(n) = word.parse::<u16>() {
             if n == 0 || count.replace(n).is_some() {
@@ -397,7 +396,7 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
             }
         } else if !word.ends_with('%') && width.is_none() {
             width = Some(
-                match exact_num::css_f64(word.strip_suffix("px").unwrap_or(word)) {
+                match exact_num::css_f64(lower.strip_suffix("px").unwrap_or(&lower)) {
                     Some(n) if n >= 0.0 => Expr::Number(n, span),
                     _ => Expr::Str((*word).into(), span),
                 },
@@ -424,14 +423,14 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
 
 // `column-count` or `column-rule-width` as a literal: its row's number.
 fn columns_longhand(name: &str, text: &str, span: Span) -> Result<Expr, LowerError> {
-    let word = &text.trim().to_ascii_lowercase()[..];
-    let n = match (name, word) {
+    let word = text.trim().to_ascii_lowercase();
+    let n = match (name, word.as_str()) {
         ("column-count", "auto") => Some(0.0),
         ("column-count", _) => word.parse::<u16>().ok().filter(|n| *n > 0).map(f64::from),
         (_, "thin") => Some(1.0),
         (_, "medium") => Some(3.0),
         (_, "thick") => Some(5.0),
-        _ => exact_num::css_f64(word.strip_suffix("px").unwrap_or(word)).filter(|n| *n >= 0.0),
+        _ => exact_num::css_f64(word.strip_suffix("px").unwrap_or(&word)).filter(|n| *n >= 0.0),
     };
     match n {
         Some(n) => Ok(Expr::Number(n, span)),
