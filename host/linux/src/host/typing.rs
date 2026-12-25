@@ -518,7 +518,12 @@ impl<
     fn edit(&mut self, field: u32, name: &str) {
         let mut text = field_value(&self.snapshot, &self.companion, &self.typed, field).to_string();
         let mut characters = name.chars();
+        let meta = self.companion.node(field);
+        let max = meta.and_then(|m| m.preferences.as_ref()?.max_length);
+        let used = text.encode_utf16().count();
+        let full = |c: char| max.is_some_and(|max| used + c.len_utf16() > max as usize);
         match (characters.next(), characters.next()) {
+            (Some(character), None) if full(character) => return,
             (Some(character), None) => text.push(character),
             _ if name == "Backspace" && text.pop().is_some() => {}
             _ => return,
