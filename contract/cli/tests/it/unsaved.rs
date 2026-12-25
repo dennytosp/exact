@@ -1,4 +1,4 @@
-//! `build --stdin` and `symbols --stdin` read an editor's unsaved buffer as the
+//! `build --stdin`, `symbols --stdin` and `check --stdin` read an editor's unsaved buffer as the
 //! named file's text: their output is what the same text saved there gives.
 
 use std::{
@@ -51,6 +51,8 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
             &["build", "app.contract"],
             &["symbols", "app.contract"],
             &["symbols", "app.contract", "--name", "Row"],
+            &["check", "app.contract", "--json"],
+            &["check", "app.contract"],
         ] {
             std::fs::write(dir.0.join("app.contract"), saved).unwrap();
             // The text form says when it rewrote them, so it runs without them.
@@ -133,6 +135,17 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
             assert_eq!(at(&symbols["errors"][0]), expected);
         }
     }
+    // A buffer named for a file not saved yet quotes its own line too.
+    let unsaved = run(
+        &dir,
+        &["check", "--stdin", "--stdin-as", "new.contract"],
+        Some(refused),
+    );
+    assert!(
+        String::from_utf8_lossy(&unsaved.stderr)
+            .ends_with(" 4 |     Row(label=nope)\n   |               ^^^^\n"),
+        "{unsaved:?}"
+    );
     // `--stdin` as `--name`'s value is the name, a literal ID's spelling.
     let named = run(
         &dir,

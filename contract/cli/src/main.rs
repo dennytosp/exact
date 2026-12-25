@@ -885,6 +885,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
         }
     }
 
+    let mut unsaved = None;
     let report = if stdin_mode {
         if fix_mode {
             eprintln!("contract check: `--fix` cannot be combined with `--stdin`");
@@ -899,7 +900,9 @@ fn check_cmd(args: &[String]) -> ExitCode {
         let target = stdin_as
             .or(input)
             .unwrap_or_else(|| "app.contract".to_string());
-        contract::check_path_source(std::path::Path::new(&target), &buf)
+        let report = contract::check_path_source(std::path::Path::new(&target), &buf);
+        unsaved = Some((target, buf));
+        report
     } else {
         let Some(target) = input else {
             eprintln!("{USAGE}");
@@ -925,7 +928,11 @@ fn check_cmd(args: &[String]) -> ExitCode {
         println!("{}: ok", report.file);
     } else {
         for d in &report.diagnostics {
-            eprintln!("{}{}", d.error, contract::excerpt(&d.error));
+            let excerpt = match &unsaved {
+                Some((path, text)) => contract::excerpt_in(&d.error, path.as_ref(), text),
+                None => contract::excerpt(&d.error),
+            };
+            eprintln!("{}{excerpt}", d.error);
         }
     }
     if report.ok {

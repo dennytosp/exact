@@ -9,6 +9,12 @@ pub fn excerpt(error: &CompileError) -> String {
     excerpt_with(error, |_| None)
 }
 
+/// As [`excerpt`], but a line of `path` comes from `text`, the unsaved buffer that
+/// `check --stdin` checked as that file.
+pub fn excerpt_in(error: &CompileError, path: &std::path::Path, text: &str) -> String {
+    excerpt_with(error, |file| (file == path).then(|| text.to_owned()))
+}
+
 pub(crate) fn excerpt_with(
     error: &CompileError,
     overlay: impl FnOnce(&std::path::Path) -> Option<String>,
