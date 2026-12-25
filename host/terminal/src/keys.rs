@@ -240,7 +240,7 @@ fn format_modified(base: &str, mods: u16) -> Key {
     let shift = m & 1 != 0;
     let alt = m & 2 != 0;
     let ctrl = m & 4 != 0;
-    // Kitty's super, hyper and meta (xterm's meta is its 8) are the web's Meta.
+    // Kitty's super (8), hyper (16) and meta (32), and xterm's Meta (8).
     let meta = m & 0x38 != 0;
     if base == "Tab" && shift && !alt && !ctrl && !meta {
         return Key::BackTab;
