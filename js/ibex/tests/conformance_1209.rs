@@ -752,6 +752,13 @@ fn url_relative_to_an_xn_base_in_its_own_scheme_keeps_the_ascii_host() {
                 out.push(u.href, u.host, u.origin);
             }
             out.push(new URL("http:c", "http://xn--abc.com:8080/a/b").host);
+            for (const text of ["http:xn__abc.com", "http:/\t/xn__abc.com/x", "/\t/xn__abc.com/x", "http:\\c", "ht\ntp:c"]) {
+                out.push(new URL(text, base).href);
+            }
+            const file = "file://xn--abc.com/a/b";
+            for (const text of ["file:c", "/c", "file://xn__abc.com/x"]) {
+                out.push(new URL(text, file).href);
+            }
             return out.join("|");
         }
         "#,
@@ -767,7 +774,10 @@ fn url_relative_to_an_xn_base_in_its_own_scheme_keeps_the_ascii_host() {
                 "http://xn--abc.com/c|xn--abc.com|http://xn--abc.com|",
                 "http://xn--abc.com/a/c?d|xn--abc.com|http://xn--abc.com|",
                 "http://xn__abc.com/x|xn__abc.com|http://xn__abc.com|",
-                "https://c/|c|https://c|xn--abc.com:8080"
+                "https://c/|c|https://c|xn--abc.com:8080|",
+                "http://xn--abc.com/a/xn__abc.com|http://xn__abc.com/x|http://xn__abc.com/x|",
+                "http://xn--abc.com/c|http://xn--abc.com/a/c|",
+                "file://xn--abc.com/a/c|file://xn--abc.com/c|file://xn__abc.com/x"
             ))
         );
     });

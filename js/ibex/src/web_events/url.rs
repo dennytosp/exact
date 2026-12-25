@@ -153,14 +153,6 @@ fn ascii_domain(host: &str) -> Option<String> {
         .then_some(lower)
 }
 
-/// `http:c` or `http:/c` on an `http:` base: WHATWG resolves it against the base.
-fn same_scheme_relative(own: &Url, base: &Url, text: &str) -> bool {
-    let rest = text.split_once(':').map_or("", |(_, rest)| rest);
-    own.scheme() == base.scheme()
-        && tuple(base)
-        && !(rest.starts_with(['/', '\\']) && rest[1..].starts_with(['/', '\\']))
-}
-
 fn tuple(url: &Url) -> bool {
     matches!(url.scheme(), "ftp" | "http" | "https" | "ws" | "wss")
 }
@@ -220,13 +212,16 @@ impl Parsed {
             {
                 url.set_host(base.url.host_str())?;
             }
+            // A host that the text names itself stays the same on another base.
             if ascii.is_none()
                 && base.ascii.is_some()
-                && !authority
                 && url.host_str() == base.url.host_str()
-                && Url::parse(text).map_or(true, |own| same_scheme_relative(&own, &base.url, text))
             {
-                ascii = base.ascii.clone();
+                let mut other = base.url.clone();
+                other.set_host(Some("other"))?;
+                if other.join(input)?.host_str() != url.host_str() {
+                    ascii = base.ascii.clone();
+                }
             }
         }
         Ok(Self { url, ascii })
