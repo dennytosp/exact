@@ -233,7 +233,8 @@ fn escape_into(out: &mut String, text: &str) {
 }
 
 /// Decodes numeric character references (`&#106;`, `&#x6a;`, the `;` optional)
-/// and `&amp;` `&lt;` `&gt;` `&quot;` `&apos;`; any other `&` stays literal.
+/// and `&amp;` `&lt;` `&gt;` `&quot;` `&apos;` `&nbsp;`; any other `&` stays literal.
+/// A browser writes `&nbsp;` for every no-break space in the HTML that it copies.
 fn decode_entities(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     decode_entities_into(&mut out, raw);
@@ -268,6 +269,7 @@ fn entity_at(rest: &[u8]) -> Option<(char, usize)> {
         (b"gt;", '>'),
         (b"quot;", '"'),
         (b"apos;", '\''),
+        (b"nbsp;", '\u{a0}'),
     ] {
         if rest.starts_with(name) {
             return Some((ch, name.len()));

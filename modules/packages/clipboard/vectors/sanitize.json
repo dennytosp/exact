@@ -119,6 +119,12 @@
       "plain": "1 < 2 & 3 > 2 <b> &unknown; �"
     },
     {
+      "name": "decodes the no-break space that browsers serialize as an entity",
+      "input": "<p>1&nbsp;000&nbsp;km <a href=\"https://exact.example/a&nbsp;b\">x</a> &NBSP;</p>",
+      "output": "<p>1\u00a0000\u00a0km <a href=\"https://exact.example/a\u00a0b\">x</a> &amp;NBSP;</p>",
+      "plain": "1\u00a0000\u00a0km x &NBSP;"
+    },
+    {
       "name": "unclosed and stray end tags are balanced",
       "input": "<ul><li>one<li>two</ul></p></b><p>open",
       "output": "<ul><li>one<li>two</li></li></ul><p>open</p>",

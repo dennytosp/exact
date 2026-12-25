@@ -30,7 +30,7 @@ const BLOCK_TAGS = new Set([
   "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "pre", "ul", "ol", "table",
 ]);
 const ALLOWED_SCHEMES = ["http://", "https://", "mailto:"];
-const NAMED_ENTITIES = [["amp;", "&"], ["lt;", "<"], ["gt;", ">"], ["quot;", '"'], ["apos;", "'"]];
+const NAMED_ENTITIES = [["amp;", "&"], ["lt;", "<"], ["gt;", ">"], ["quot;", '"'], ["apos;", "'"], ["nbsp;", "\u00a0"]];
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "\0": "�" };
 const EOF = Symbol("eof");
 
@@ -58,9 +58,7 @@ function entityAt(s, p) {
   }
   if (s.charCodeAt(p) !== 35) return null;
   const x = s.charCodeAt(p + 1);
-  const hex = x === 120 || x === 88;
-  const start = hex ? 2 : 1;
-  const radix = hex ? 16 : 10;
+  const [start, radix] = x === 120 || x === 88 ? [2, 16] : [1, 10];
   let digits = 0;
   let value = 0;
   for (;;) {
@@ -76,7 +74,7 @@ function entityAt(s, p) {
   return [String.fromCodePoint(bad ? 0xfffd : value), used];
 }
 
-/** Decodes numeric references (`;` optional) and the five XML entities; any other `&` stays. */
+/** Decodes numeric references (`;` optional), the five XML entities and `&nbsp;`; any other `&` stays. */
 function decodeEntities(raw) {
   let out = "";
   let run = 0;
