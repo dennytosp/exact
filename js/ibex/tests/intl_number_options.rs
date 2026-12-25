@@ -225,3 +225,31 @@ fn use_grouping_overrides_the_locale_minimum() {
         for (const useGrouping of ["on", 1, {}]) rejects({ useGrouping });
     "#);
 }
+
+#[test]
+fn plural_rules_select_after_the_digit_options() {
+    run(r#"
+        for (const [locale, options, value, expected] of [
+            ["en", {}, 1, "one"],
+            ["en", { minimumFractionDigits: 1 }, 1, "other"],
+            ["en", { minimumFractionDigits: 1, trailingZeroDisplay: "stripIfInteger" }, 1, "one"],
+            ["en", { minimumSignificantDigits: 2 }, 1, "other"],
+            ["en", { minimumIntegerDigits: 2 }, 1, "one"],
+            ["en", { maximumFractionDigits: 0 }, 1.2, "one"],
+            ["en", { maximumSignificantDigits: 1 }, 1.4, "one"],
+            ["en", { maximumFractionDigits: 0, roundingMode: "floor" }, 1.9, "one"],
+            ["en", { maximumFractionDigits: 0, type: "ordinal" }, 2.6, "few"],
+            ["pl", { minimumFractionDigits: 1 }, 2, "other"],
+            ["pl", { maximumFractionDigits: 0 }, 2.4, "few"],
+        ]) {
+            const actual = new Intl.PluralRules(locale, options).select(value);
+            if (actual !== expected)
+                throw Error(`${locale} ${JSON.stringify(options)} of ${value}: ${actual}`);
+        }
+        for (const options of [{ maximumFractionDigits: 101 }, { minimumSignificantDigits: 0 }]) {
+            let refused = false;
+            try { new Intl.PluralRules("en", options); } catch (e) { refused = e instanceof RangeError; }
+            if (!refused) throw Error(`${JSON.stringify(options)} is accepted`);
+        }
+    "#);
+}

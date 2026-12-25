@@ -187,7 +187,7 @@ impl DigitLimits {
     }
 }
 
-/// PluralRules and RelativeTimeFormat share NumberFormat's default digit options.
+/// RelativeTimeFormat uses NumberFormat's default digit options.
 pub(crate) fn default_rounded(value: f64) -> Result<Decimal, String> {
     rounded_decimal(value, &NumberOptions::default(), None, None).map(|(dec, _)| dec)
 }

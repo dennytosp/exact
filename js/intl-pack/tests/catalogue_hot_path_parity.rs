@@ -102,7 +102,12 @@ fn catalogue_fast_path_matches_canonicalization_and_preserves_errors() {
         .format_number("not_a_valid_locale!!!", &usd_upper, 1.0)
         .is_err());
     assert!(cat
-        .select_plural("not_a_valid_locale!!!", PluralKind::Cardinal, f64::NAN)
+        .select_plural(
+            "not_a_valid_locale!!!",
+            PluralKind::Cardinal,
+            &NumberOptions::default(),
+            f64::NAN
+        )
         .is_err());
 
     // List and relative-time *_into parity.

@@ -168,11 +168,12 @@ impl IntlProvider {
         &self,
         locale: &str,
         kind: PluralKind,
+        digits: &NumberOptions,
         value: f64,
     ) -> Result<&'static str, String> {
         self.catalogue
             .borrow_mut()
-            .select_plural(locale, kind, value)
+            .select_plural(locale, kind, digits, value)
     }
 
     pub fn format_list(
@@ -398,6 +399,89 @@ fn bind_formatter_method(
     Ok(scope.get(h_obj))
 }
 
+/// ECMA-402 SetNumberFormatDigitOptions, which NumberFormat and PluralRules share.
+fn read_digit_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsValue> {
+    let mut scope = vm.root_scope();
+    let r_opts = scope.root(opts).index();
+    const INTEGER: &str = "minimumIntegerDigits";
+    let vm = scope.vm();
+    let raw = read_option(vm, vm.root_at(r_opts), INTEGER)?;
+    let min_integer_digits = digits(vm, raw, INTEGER, 1.0..=21.0)?.unwrap_or(1);
+    // SetNumberFormatDigitOptions reads every limit before the rounding options and
+    // converts only those that apply. Keep them rooted until conversion since getters
+    // and valueOf can run JS.
+    const LIMITS: [&str; 4] = [
+        "minimumFractionDigits",
+        "maximumFractionDigits",
+        "minimumSignificantDigits",
+        "maximumSignificantDigits",
+    ];
+    let mut limits = [0; LIMITS.len()];
+    for (slot, key) in limits.iter_mut().zip(LIMITS) {
+        let vm = scope.vm();
+        let value = read_option(vm, vm.root_at(r_opts), key)?;
+        *slot = scope.root(value).index();
+    }
+    let vm = scope.vm();
+    let rounding_mode = with_opt_str(vm, vm.root_at(r_opts), "roundingMode", |opt| match opt {
+        None => Ok(RoundingMode::default()),
+        Some(name) => {
+            RoundingMode::from_name(name).ok_or_else(|| format!("unsupported roundingMode: {name}"))
+        }
+    })?;
+    let rounding_priority = with_opt_str(
+        vm,
+        vm.root_at(r_opts),
+        "roundingPriority",
+        |opt| match opt {
+            None | Some("auto") => Ok(RoundingPriority::Auto),
+            Some("morePrecision") => Ok(RoundingPriority::MorePrecision),
+            Some("lessPrecision") => Ok(RoundingPriority::LessPrecision),
+            Some(other) => Err(format!("unsupported roundingPriority: {other}")),
+        },
+    )?;
+    let trailing_zero_display = with_opt_str(
+        vm,
+        vm.root_at(r_opts),
+        "trailingZeroDisplay",
+        |opt| match opt {
+            None | Some("auto") => Ok(TrailingZeroDisplay::Auto),
+            Some("stripIfInteger") => Ok(TrailingZeroDisplay::StripIfInteger),
+            Some(other) => Err(format!("unsupported trailingZeroDisplay: {other}")),
+        },
+    )?;
+    let mut limit =
+        |i: usize, range: RangeInclusive<f64>| digits(vm, vm.root_at(limits[i]), LIMITS[i], range);
+    let min_significant_digits = limit(2, 1.0..=21.0)?;
+    let floor = min_significant_digits.unwrap_or(1);
+    let max_significant_digits = limit(3, floor.into()..=21.0)?;
+    let has_significant = min_significant_digits.or(max_significant_digits).is_some();
+    let (min_fraction_digits, max_fraction_digits) =
+        if has_significant && rounding_priority == RoundingPriority::Auto {
+            (None, None)
+        } else {
+            (limit(0, 0.0..=100.0)?, limit(1, 0.0..=100.0)?)
+        };
+    if let (Some(min), Some(max)) = (min_fraction_digits, max_fraction_digits) {
+        if min > max {
+            return Err(
+                vm.make_range_error("minimumFractionDigits cannot exceed maximumFractionDigits")
+            );
+        }
+    }
+    Ok(NumberOptions {
+        min_integer_digits,
+        min_fraction_digits,
+        max_fraction_digits,
+        min_significant_digits,
+        max_significant_digits,
+        rounding_priority,
+        rounding_mode,
+        trailing_zero_display,
+        ..Default::default()
+    })
+}
+
 fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsValue> {
     let mut scope = vm.root_scope();
     let r_opts = scope.root(opts).index();
@@ -439,75 +523,8 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
             NumberStyle::Currency { code, display }
         }
     };
-    const INTEGER: &str = "minimumIntegerDigits";
     let vm = scope.vm();
-    let raw = read_option(vm, vm.root_at(r_opts), INTEGER)?;
-    let min_integer_digits = digits(vm, raw, INTEGER, 1.0..=21.0)?.unwrap_or(1);
-    // SetNumberFormatDigitOptions reads every limit before the rounding options and
-    // converts only those that apply. Keep them rooted until conversion since getters
-    // and valueOf can run JS.
-    const LIMITS: [&str; 4] = [
-        "minimumFractionDigits",
-        "maximumFractionDigits",
-        "minimumSignificantDigits",
-        "maximumSignificantDigits",
-    ];
-    let mut limits = [0; LIMITS.len()];
-    for (slot, key) in limits.iter_mut().zip(LIMITS) {
-        let vm = scope.vm();
-        let value = read_option(vm, vm.root_at(r_opts), key)?;
-        *slot = scope.root(value).index();
-    }
-    let vm = scope.vm();
-    let rounding_mode = with_opt_str(vm, vm.root_at(r_opts), "roundingMode", |opt| match opt {
-        None => Ok(RoundingMode::default()),
-        Some(name) => RoundingMode::from_name(name)
-            .ok_or_else(|| format!("unsupported NumberFormat roundingMode: {name}")),
-    })?;
-    let rounding_priority = with_opt_str(
-        vm,
-        vm.root_at(r_opts),
-        "roundingPriority",
-        |opt| match opt {
-            None | Some("auto") => Ok(RoundingPriority::Auto),
-            Some("morePrecision") => Ok(RoundingPriority::MorePrecision),
-            Some("lessPrecision") => Ok(RoundingPriority::LessPrecision),
-            Some(other) => Err(format!(
-                "unsupported NumberFormat roundingPriority: {other}"
-            )),
-        },
-    )?;
-    let trailing_zero_display = with_opt_str(
-        vm,
-        vm.root_at(r_opts),
-        "trailingZeroDisplay",
-        |opt| match opt {
-            None | Some("auto") => Ok(TrailingZeroDisplay::Auto),
-            Some("stripIfInteger") => Ok(TrailingZeroDisplay::StripIfInteger),
-            Some(other) => Err(format!(
-                "unsupported NumberFormat trailingZeroDisplay: {other}"
-            )),
-        },
-    )?;
-    let mut limit =
-        |i: usize, range: RangeInclusive<f64>| digits(vm, vm.root_at(limits[i]), LIMITS[i], range);
-    let min_significant_digits = limit(2, 1.0..=21.0)?;
-    let floor = min_significant_digits.unwrap_or(1);
-    let max_significant_digits = limit(3, floor.into()..=21.0)?;
-    let has_significant = min_significant_digits.or(max_significant_digits).is_some();
-    let (min_fraction_digits, max_fraction_digits) =
-        if has_significant && rounding_priority == RoundingPriority::Auto {
-            (None, None)
-        } else {
-            (limit(0, 0.0..=100.0)?, limit(1, 0.0..=100.0)?)
-        };
-    if let (Some(min), Some(max)) = (min_fraction_digits, max_fraction_digits) {
-        if min > max {
-            return Err(
-                vm.make_range_error("minimumFractionDigits cannot exceed maximumFractionDigits")
-            );
-        }
-    }
+    let digits = read_digit_options(vm, vm.root_at(r_opts))?;
     let notation = if is_compact {
         with_opt_str(vm, vm.root_at(r_opts), "compactDisplay", |opt| match opt {
             None | Some("short") => Ok(NumberNotation::CompactShort),
@@ -527,15 +544,8 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
         style,
         notation,
         use_grouping,
-        min_integer_digits,
-        min_fraction_digits,
-        max_fraction_digits,
-        min_significant_digits,
-        max_significant_digits,
-        rounding_priority,
-        rounding_mode,
-        trailing_zero_display,
         sign_display,
+        ..digits
     })
 }
 
@@ -940,15 +950,17 @@ fn make_plural_rules_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
         let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
-        let kind = {
+        let (kind, digits) = {
             let mut scope = vm.root_scope();
             let h_opts = scope.root(opts_val);
             let o = scope.get(h_opts);
-            with_opt_str(scope.vm(), o, "type", |opt| match opt {
+            let kind = with_opt_str(scope.vm(), o, "type", |opt| match opt {
                 Some("ordinal") => Ok(PluralKind::Ordinal),
                 None | Some("cardinal") => Ok(PluralKind::Cardinal),
                 Some(other) => Err(format!("unsupported PluralRules type: {other}")),
-            })?
+            })?;
+            let o = scope.get(h_opts);
+            (kind, read_digit_options(scope.vm(), o)?)
         };
         provider
             .validate_plural_options(&locale, kind)
@@ -961,7 +973,7 @@ fn make_plural_rules_ctor(provider: IntlProvider) -> CapCallback {
                 let raw = args.first().copied().unwrap_or(JsValue::UNDEFINED);
                 let num = to_number(vm, raw)?;
                 let cat = prov
-                    .select_plural(&locale, kind, num)
+                    .select_plural(&locale, kind, &digits, num)
                     .map_err(|e| vm.make_range_error(&e))?;
                 ibex_seam::intern_host_string(vm, cat)
                     .map_err(|_| vm.make_range_error("out of memory"))

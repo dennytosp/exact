@@ -431,7 +431,9 @@ fn seeded_all_locales_and_pruned_assets_drive_one_unchanged_catalogue() {
         ("en-US", PluralKind::Ordinal, -2.0004, "two"),
         ("en-US", PluralKind::Ordinal, -2.0005, "other"),
     ] {
-        let actual = all_cat.select_plural(locale, kind, value).unwrap();
+        let actual = all_cat
+            .select_plural(locale, kind, &NumberOptions::default(), value)
+            .unwrap();
         assert_eq!(actual, expected, "{locale} {kind:?} {value}");
     }
 
@@ -582,18 +584,33 @@ fn seeded_catalogue_ecma402_defaults_nonfinite_affixes_and_bounded_caches() {
     // 1. PluralRules.select returns "other" for NaN and ±Infinity (ECMA-402 §16.5.2).
     for non_finite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert_eq!(
-            cat.select_plural("en-US", PluralKind::Cardinal, non_finite)
-                .unwrap(),
+            cat.select_plural(
+                "en-US",
+                PluralKind::Cardinal,
+                &NumberOptions::default(),
+                non_finite
+            )
+            .unwrap(),
             "other"
         );
         assert_eq!(
-            cat.select_plural("en-US", PluralKind::Ordinal, non_finite)
-                .unwrap(),
+            cat.select_plural(
+                "en-US",
+                PluralKind::Ordinal,
+                &NumberOptions::default(),
+                non_finite
+            )
+            .unwrap(),
             "other"
         );
     }
     assert!(cat
-        .select_plural("not a locale!!!", PluralKind::Cardinal, f64::NAN)
+        .select_plural(
+            "not a locale!!!",
+            PluralKind::Cardinal,
+            &NumberOptions::default(),
+            f64::NAN
+        )
         .is_err());
 
     // 2. Default decimal maximumFractionDigits = 3 (ECMA-402 §15.1.3), and min > 3 raises max.

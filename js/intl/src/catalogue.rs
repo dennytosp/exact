@@ -756,10 +756,12 @@ impl IntlCatalogue {
         Ok(idx)
     }
 
+    /// Select the category of `value` after `digits` has rounded and padded it.
     pub fn select_plural(
         &mut self,
         locale_tag: &str,
         kind: PluralKind,
+        digits: &NumberOptions,
         value: f64,
     ) -> Result<&'static str, String> {
         let idx = self.ensure_plural_rules(locale_tag, kind)?;
@@ -768,7 +770,7 @@ impl IntlCatalogue {
             return Ok("other");
         }
         let rules = &self.plurals.entries[idx].1;
-        let dec = default_rounded(value)?;
+        let (dec, _) = rounded_decimal(value, digits, None, None)?;
         let cat = rules.category_for(&dec);
         Ok(match cat {
             PluralCategory::Zero => "zero",
