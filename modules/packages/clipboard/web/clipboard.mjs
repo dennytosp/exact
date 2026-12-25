@@ -31,6 +31,8 @@ const BLOCK_TAGS = new Set([
 ]);
 const ALLOWED_SCHEMES = ["http://", "https://", "mailto:"];
 const NAMED_ENTITIES = [["amp;", "&"], ["lt;", "<"], ["gt;", ">"], ["quot;", '"'], ["apos;", "'"], ["nbsp;", "\u00a0"]];
+// The characters that HTML reads for the numeric references 0x80 to 0x9f.
+const WINDOWS_1252 = "€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ";
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "\0": "�" };
 const EOF = Symbol("eof");
 
@@ -68,10 +70,9 @@ function entityAt(s, p) {
     digits += 1;
   }
   if (digits === 0) return null;
-  let used = start + digits;
-  if (s.charCodeAt(p + used) === 59) used += 1;
+  const used = start + digits + Number(s[p + start + digits] === ";");
   const bad = value === 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff);
-  return [String.fromCodePoint(bad ? 0xfffd : value), used];
+  return [WINDOWS_1252[value - 0x80] ?? String.fromCodePoint(bad ? 0xfffd : value), used];
 }
 
 /** Decodes numeric references (`;` optional), the five XML entities and `&nbsp;`; any other `&` stays. */

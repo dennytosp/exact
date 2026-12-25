@@ -262,6 +262,10 @@ fn decode_entities_into(out: &mut String, raw: &str) {
     out.push_str(&raw[run..]);
 }
 
+/// The characters that HTML reads for the numeric references 0x80 to 0x9f. They are
+/// windows-1252 punctuation, except for the five bytes which that encoding leaves unused.
+const WINDOWS_1252: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
+
 fn entity_at(rest: &[u8]) -> Option<(char, usize)> {
     for (name, ch) in [
         (&b"amp;"[..], '&'),
@@ -297,12 +301,11 @@ fn entity_at(rest: &[u8]) -> Option<(char, usize)> {
     if rest.get(used) == Some(&b';') {
         used += 1;
     }
-    let ch = if value == 0 {
-        '\u{fffd}'
-    } else {
-        char::from_u32(value).unwrap_or('\u{fffd}')
+    let ch = match value {
+        0x80..=0x9f => WINDOWS_1252.chars().nth(value as usize - 0x80),
+        _ => char::from_u32(value).filter(|&c| c != '\0'),
     };
-    Some((ch, used))
+    Some((ch.unwrap_or('\u{fffd}'), used))
 }
 
 /// The `href` value as emitted: decoded, with C0 controls and DEL removed and

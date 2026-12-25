@@ -125,6 +125,12 @@
       "plain": "1\u00a0000\u00a0km x &NBSP;"
     },
     {
+      "name": "reads numeric references to C1 controls as windows-1252",
+      "input": "&#147;It&#146;s&#148; &#x80;5&#133; &#127;&#129;&#x9F;&#160;",
+      "output": "\u201cIt\u2019s\u201d \u20ac5\u2026 \u007f\u0081\u0178\u00a0",
+      "plain": "\u201cIt\u2019s\u201d \u20ac5\u2026 \u007f\u0081\u0178\u00a0"
+    },
+    {
       "name": "unclosed and stray end tags are balanced",
       "input": "<ul><li>one<li>two</ul></p></b><p>open",
       "output": "<ul><li>one<li>two</li></li></ul><p>open</p>",
