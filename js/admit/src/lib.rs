@@ -1308,6 +1308,8 @@ pub struct GrantExport {
     pub range: Range<usize>,
     /// Only the app plan can say whether another consumer needs these lines.
     pub fetch: Vec<String>,
+    /// The `fs.read` lines, for `exactBodyFrom`.
+    pub files: Vec<String>,
     pub secrets: Vec<String>,
     /// Every line, for a host that reads more than the fetch grants.
     pub lines: String,
@@ -1352,6 +1354,7 @@ pub fn app_grant_export(
         }
         .ok_or_else(|| error("declare grants as a standalone export const grants = '…'"))?;
         let mut fetch = Vec::new();
+        let mut files = Vec::new();
         let mut secrets = Vec::new();
         for line in literal.lines().map(str::trim) {
             let kind = line.split_whitespace().next();
@@ -1360,6 +1363,7 @@ pub fn app_grant_export(
                 "timers" => return Err(error(STATELESS_TIMER_ERROR)),
                 "crypto.random" => grants.crypto_random = true,
                 _ if kind == Some("net.fetch") => fetch.push(line.to_owned()),
+                _ if kind == Some("fs.read") => files.push(line.to_owned()),
                 _ if matches!(kind, Some("secret.keep" | "secret.hold")) => {
                     secrets.push(line.to_owned())
                 }
@@ -1374,6 +1378,7 @@ pub fn app_grant_export(
         return Ok(Some(GrantExport {
             range: export.span.start as usize..export.span.end as usize,
             fetch,
+            files,
             secrets,
             lines: literal.to_owned(),
         }));
