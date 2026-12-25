@@ -38,3 +38,18 @@ fn a_private_name_spelled_as_a_keyword_is_an_operand() {
         assert!(report.passed(), "{origin:?}: {report:?}");
     }
 }
+
+#[test]
+fn a_for_await_header_ends_before_a_statement() {
+    refuses_eval("export const y = [1];\nfor await (const x of y) /'/; eval(\"40+2\"); //'\n");
+    refuses_eval(
+        "export async function f(y) { for await (const x of y) /'/; return eval(\"40+2\"); //'\n}\n",
+    );
+    refuses_eval("export const y = [1];\nfor (const x of y) /'/; eval(\"40+2\"); //'\n");
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        let src = "export async function f(y) { let n = 0; for await (const x of y) /x/.test(x) && n++; return n; }";
+        assert!(admit(src, origin).passed(), "{origin:?}");
+        let src = "export async function g(y) { return (await (y)) / 2; }";
+        assert!(admit(src, origin).passed(), "{origin:?}");
+    }
+}

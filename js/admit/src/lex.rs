@@ -905,11 +905,13 @@ pub(crate) fn tokenize<'a>(src: &'a str) -> Result<Vec<Tok<'a>>, Finding> {
             continue;
         }
         if b == b'(' {
+            let word = |back: usize| match out.len().checked_sub(back).map(|k| &out[k].kind) {
+                Some(TokKind::Ident(id)) => id.as_ref(),
+                _ => "",
+            };
             let is_ctrl = !prev_was_member_dot(&out)
-                && matches!(
-                    out.last().map(|t| &t.kind),
-                    Some(TokKind::Ident(id)) if matches!(id.as_ref(), "if" | "while" | "for" | "with")
-                );
+                && (matches!(word(1), "if" | "while" | "for" | "with")
+                    || word(1) == "await" && word(2) == "for");
             paren_is_control_header.push(is_ctrl);
             out.push(Tok {
                 kind: TokKind::LParen,
