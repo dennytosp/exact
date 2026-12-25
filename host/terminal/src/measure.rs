@@ -102,19 +102,15 @@ pub(crate) fn rows(
         offset += raw.len() + 1;
         // LF has already been split out, so each ASCII byte is a cluster.
         let ascii = raw.is_ascii();
-        // A line ends where UAX #14 allows (LLP 1211 D2); in ASCII that is after a space.
-        let breaks = (!ascii).then(|| exact_text::linebreak::boundaries(raw));
-        let may_end = move |g: &str, at: usize| match &breaks {
-            Some(breaks) => breaks.binary_search(&at).is_ok(),
-            None => g == " ",
-        };
+        let may_end = max_cols.map(|_| line_ends(raw, preserve_ws));
+        let may_end = move |g: &str, at| may_end.as_ref().is_some_and(|ends| ends(g, at));
         let mut next_row = Some(0);
         std::iter::from_fn(move || {
             let mut start = next_row.take()?;
             let first = start == 0;
             let mut cols = 0;
             let mut ink = (start, 0);
-            let mut space = None;
+            let mut line_end = None;
             let mut clusters = (!ascii).then(|| raw[start..].graphemes(true));
             let mut end = start;
             while end < raw.len() {
@@ -127,6 +123,10 @@ pub(crate) fn rows(
                 end += g.len();
                 let width = cluster_cols(g);
                 if width == 0 {
+                    // A zero-width space takes no column and allows a break.
+                    if cols > 0 && may_end(g, end) {
+                        line_end = Some((end, ink));
+                    }
                     continue;
                 }
                 if trim && !first && cols == 0 && g == " " {
@@ -135,7 +135,7 @@ pub(crate) fn rows(
                 }
                 // A collapsible space past the edge hangs: the line ends after it.
                 if cols > 0 && cols + width > limit && !(trim && g == " ") {
-                    let (next, (end, width)) = space.unwrap_or((pos, ink));
+                    let (next, (end, width)) = line_end.unwrap_or((pos, ink));
                     let row = (base + start, &raw[start..end], width);
                     next_row = Some(next);
                     return Some(row);
@@ -145,7 +145,7 @@ pub(crate) fn rows(
                     ink = (end, cols);
                 }
                 if may_end(g, end) && (g != " " || !trim || cols > 1) {
-                    space = Some((end, ink));
+                    line_end = Some((end, ink));
                 }
             }
             (first || cols != 0).then(|| (base + start, &raw[start..ink.0], ink.1))
@@ -153,25 +153,36 @@ pub(crate) fn rows(
     })
 }
 
-/// The columns of the widest piece of `text` that a line should not break: a word, or a wide
-/// cluster, since a line can end on either side of an ideograph (CSS Text 3 §5.1).
+/// Whether a line of `raw` may end after a cluster, given the cluster and its end offset
+/// (LLP 1211 D2): after a space in ASCII, and where UAX #14 allows in other text.
+/// Kept spaces take columns, so a line may also end between two of them.
+fn line_ends(raw: &str, preserve_ws: bool) -> impl Fn(&str, usize) -> bool + '_ {
+    let breaks = (!raw.is_ascii()).then(|| exact_text::linebreak::boundaries(raw));
+    move |g, at| match &breaks {
+        None => g == " ",
+        Some(breaks) => {
+            breaks.binary_search(&at).is_ok()
+                || preserve_ws && g == " " && raw[at..].starts_with(' ')
+        }
+    }
+}
+
+/// The columns of the widest piece of `text` between two places where a line may end
+/// (CSS Text 3 §5.1).
 fn longest_piece(text: &str, preserve_ws: bool) -> usize {
     let mut widest = 0;
-    for word in text.split('\n').flat_map(|line| line.split_inclusive(' ')) {
-        // A kept space takes its column at the end of the line.
-        let word = if preserve_ws {
-            word
-        } else {
-            word.trim_end_matches(' ')
-        };
-        let (mut cols, mut last) = (0, 0);
-        for width in word.graphemes(true).map(cluster_cols).filter(|w| *w != 0) {
-            if width == 2 || last == 2 {
+    for raw in text.split('\n') {
+        let may_end = line_ends(raw, preserve_ws);
+        let mut cols = 0;
+        for (start, g) in raw.grapheme_indices(true) {
+            cols += cluster_cols(g);
+            // A collapsible space takes no column at the end of the line.
+            if preserve_ws || g != " " {
+                widest = widest.max(cols);
+            }
+            if may_end(g, start + g.len()) {
                 cols = 0;
             }
-            cols += width;
-            widest = widest.max(cols);
-            last = width;
         }
     }
     widest
@@ -228,6 +239,12 @@ impl StyledPlatform for CellPlatform {
 mod tests {
     use super::*;
 
+    fn texts(text: &str, cols: usize) -> Vec<&str> {
+        rows(text, Some(cols), false)
+            .map(|(_, row, _)| row)
+            .collect()
+    }
+
     #[test]
     fn wrapped_rows_keep_source_offsets_after_collapsed_spaces_and_crlf() {
         let text = "ab   界\r\n\tX\n";
@@ -263,6 +280,8 @@ mod tests {
         assert_eq!(cells(text, Normal, WhiteSpace::PreWrap), [8., 3.]);
         assert_eq!(cells("日本語", Normal, WhiteSpace::Normal), [2., 3.]);
         assert_eq!(cells("日本語", Anywhere, WhiteSpace::Normal), [2., 3.]);
+        assert_eq!(cells("日本。", Normal, WhiteSpace::Normal), [4., 2.]);
+        assert_eq!(cells("é well-known", Normal, WhiteSpace::Normal), [5., 3.]);
         assert_eq!(cells("", Normal, WhiteSpace::Normal), [0., 1.]);
         for unwrapped in [WhiteSpace::Nowrap, WhiteSpace::Pre] {
             assert_eq!(
@@ -289,11 +308,6 @@ mod tests {
     /// emoji after a space, after a hyphen, and never before closing punctuation.
     #[test]
     fn a_line_that_is_not_ascii_ends_where_uax14_allows() {
-        fn texts(text: &str, cols: usize) -> Vec<&str> {
-            rows(text, Some(cols), false)
-                .map(|(_, row, _)| row)
-                .collect()
-        }
         assert_eq!(texts("aa 日本語日本", 8), ["aa 日本", "語日本"]);
         assert_eq!(texts("aa 😀😀😀😀", 7), ["aa 😀😀", "😀😀"]);
         assert_eq!(texts("xy 日本。", 7), ["xy 日", "本。"]);
@@ -302,17 +316,17 @@ mod tests {
         assert_eq!(texts("本é-x c", 4), ["本é-", "x c"]);
         assert_eq!(texts("日xb 。x", 6), ["日", "xb 。x"]);
         assert_eq!(texts("a well-knownxx", 7), ["a", "well-kn", "ownxx"]);
+        assert_eq!(texts("é well-knownxx", 7), ["é well-", "knownxx"]);
+        assert_eq!(texts("ab cd\u{200B}ef", 6), ["ab cd", "ef"]);
+        // Kept spaces that overflow leave the word before them on its row.
+        let kept = rows("éa bb   c", Some(6), true).map(|(_, row, _)| row);
+        assert_eq!(kept.collect::<Vec<_>>(), ["éa bb ", "  c"]);
     }
 
     /// A word that fills the row ends it, and the space after it hangs past the edge, as
     /// in CSS Text 3 §4.1.2; the space does not push the word to the next row.
     #[test]
     fn a_space_after_a_full_row_hangs() {
-        fn texts(text: &str, cols: usize) -> Vec<&str> {
-            rows(text, Some(cols), false)
-                .map(|(_, row, _)| row)
-                .collect()
-        }
         assert_eq!(texts("hello world again", 11), ["hello world", "again"]);
         assert_eq!(texts("ab cd ef", 5), ["ab cd", "ef"]);
         assert_eq!(texts("café au lait", 7), ["café au", "lait"]);
