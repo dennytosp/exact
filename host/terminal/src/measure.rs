@@ -133,7 +133,8 @@ pub(crate) fn rows(
                     start = end;
                     continue;
                 }
-                if cols > 0 && cols + width > limit {
+                // A collapsible space past the edge hangs: the line ends after it.
+                if cols > 0 && cols + width > limit && !(trim && g == " ") {
                     let (next, (end, width)) = space.unwrap_or((pos, ink));
                     let row = (base + start, &raw[start..end], width);
                     next_row = Some(next);
@@ -301,6 +302,25 @@ mod tests {
         assert_eq!(texts("本é-x c", 4), ["本é-", "x c"]);
         assert_eq!(texts("日xb 。x", 6), ["日", "xb 。x"]);
         assert_eq!(texts("a well-knownxx", 7), ["a", "well-kn", "ownxx"]);
+    }
+
+    /// A word that fills the row ends it, and the space after it hangs past the edge, as
+    /// in CSS Text 3 §4.1.2; the space does not push the word to the next row.
+    #[test]
+    fn a_space_after_a_full_row_hangs() {
+        fn texts(text: &str, cols: usize) -> Vec<&str> {
+            rows(text, Some(cols), false)
+                .map(|(_, row, _)| row)
+                .collect()
+        }
+        assert_eq!(texts("hello world again", 11), ["hello world", "again"]);
+        assert_eq!(texts("ab cd ef", 5), ["ab cd", "ef"]);
+        assert_eq!(texts("café au lait", 7), ["café au", "lait"]);
+        assert_eq!(texts("ab   cd", 2), ["ab", "cd"]);
+        assert_eq!(texts("ab ", 2), ["ab"]);
+        assert_eq!(texts("aa 日本 x", 7), ["aa 日本", "x"]);
+        let kept = rows("ab cd", Some(2), true).map(|(_, row, _)| row);
+        assert_eq!(kept.collect::<Vec<_>>(), ["ab", " ", "cd"]);
     }
 
     #[test]
