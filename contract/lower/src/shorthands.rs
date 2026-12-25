@@ -289,14 +289,16 @@ fn border(name: &str, text: &str, span: Span) -> Result<[Expr; 3], LowerError> {
         } else if matches!(lower.as_str(), "thin" | "medium" | "thick")
             // @ref LLP 1115.000 D10.3 — one device pixel, by name.
             || exact_kernel_style::style::relative::named_length(word).is_some()
-            || exact_num::css_f32(word.strip_suffix("px").or_else(|| word.strip_suffix("pt")).unwrap_or(word))
-                .is_some_and(|x| x >= 0.0 && (x == 0.0 || word.ends_with(['x', 't'])))
+            || exact_num::css_f32(lower.strip_suffix("px").or_else(|| lower.strip_suffix("pt")).unwrap_or(&lower))
+                .is_some_and(|x| x >= 0.0 && (x == 0.0 || lower.ends_with(['x', 't'])))
         {
+            // A unit is ASCII case-insensitive (CSS Values 4 §6); a theme length keeps its name.
             let value = match lower.as_str() {
                 "thin" => "1px",
                 "medium" => "3px",
                 "thick" => "5px",
-                _ => word,
+                _ if exact_kernel_style::style::relative::named_length(word).is_some() => word,
+                _ => &lower,
             };
             if width.replace(value.into()).is_some() {
                 return err(
@@ -422,7 +424,7 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
 
 // `column-count` or `column-rule-width` as a literal: its row's number.
 fn columns_longhand(name: &str, text: &str, span: Span) -> Result<Expr, LowerError> {
-    let word = text.trim();
+    let word = &text.trim().to_ascii_lowercase()[..];
     let n = match (name, word) {
         ("column-count", "auto") => Some(0.0),
         ("column-count", _) => word.parse::<u16>().ok().filter(|n| *n > 0).map(f64::from),
