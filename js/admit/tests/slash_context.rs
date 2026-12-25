@@ -16,7 +16,9 @@ fn refuses_eval(src: &str) {
 
 #[test]
 fn a_private_name_spelled_as_a_keyword_is_an_operand() {
-    for name in ["return", "typeof", "in", "void", "delete", "case"] {
+    for name in [
+        "return", "typeof", "in", "void", "delete", "case", "of", "await", "yield",
+    ] {
         refuses_eval(&format!(
             "class A {{ #{name} = 4; m() {{ return this.#{name} / eval(\"2\") / 1; }} }}"
         ));
@@ -40,6 +42,25 @@ fn a_private_name_spelled_as_a_keyword_is_an_operand() {
             "{src}: {report:?}"
         );
     }
+    // `of` after a line break in a function body is a variable, also inside a `for` header.
+    for name in ["#return", "x"] {
+        for body in [
+            "this.#for(() => { BODY });",
+            "for (let f = () => { BODY };;) f();",
+        ] {
+            let body = body.replace("BODY", &format!("this.{name}\nof[k]"));
+            let src =
+                format!("export class A {{ #return = 1; #for = Math.abs; m(of, k) {{ {body} }} }}");
+            let report = admit(&src, ModuleOrigin::AppAuthored);
+            assert!(
+                report.findings.iter().any(|f| f.symbol == "[<dynamic>]"),
+                "{src}: {report:?}"
+            );
+        }
+    }
+    let src = "export class A { #return = 1; m(k) { for (this.#return of [k]) k(); } }";
+    let report = admit(src, ModuleOrigin::AppAuthored);
+    assert!(report.passed(), "{src}: {report:?}");
     for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
         let report = admit(
             "export class A { #return = 4; m() { return this.#return / 2; } }",
@@ -85,6 +106,6 @@ fn a_string_may_hold_a_line_or_paragraph_separator() {
         assert!(admit(hidden, origin)
             .findings
             .iter()
-            .any(|f| f.symbol == "eval"));
+            .any(|f| f.symbol == "eval" && f.line == 2));
     }
 }
