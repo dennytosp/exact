@@ -53,3 +53,25 @@ fn a_for_await_header_ends_before_a_statement() {
         assert!(admit(src, origin).passed(), "{origin:?}");
     }
 }
+
+#[test]
+fn a_string_may_hold_a_line_or_paragraph_separator() {
+    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
+        for src in [
+            "export const a = \"x\u{2028}y\";",
+            "export const a = 'x\u{2029}y';",
+            "export const a = `x\u{2028}y`;",
+        ] {
+            let report = admit(src, origin);
+            assert!(report.passed(), "{origin:?} {src:?}: {report:?}");
+        }
+        for src in ["export const a = \"x\ny\";", "export const a = 'x\ry';"] {
+            assert!(!admit(src, origin).passed(), "{origin:?} {src:?}");
+        }
+        let hidden = "export const a = \"x\u{2028}\"; eval(\"1\");";
+        assert!(admit(hidden, origin)
+            .findings
+            .iter()
+            .any(|f| f.symbol == "eval"));
+    }
+}

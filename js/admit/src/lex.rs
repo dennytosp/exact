@@ -665,8 +665,9 @@ pub(crate) fn tokenize<'a>(src: &'a str) -> Result<Vec<Tok<'a>>, Finding> {
                     }
                     i += 1;
                 } else {
+                    // U+2028 and U+2029 may stand in a string literal since ES2019.
                     if line_terminator_len(bytes, i).is_some() {
-                        break;
+                        line += 1;
                     }
                     let ch = src[i..].chars().next().unwrap();
                     if let Some(val) = owned.as_mut() {
