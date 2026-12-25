@@ -130,7 +130,7 @@ fn exif_orientation(tiff: &[u8]) -> Option<u16> {
 }
 
 /// Strictly decode `<svg ...>` only when both explicit positive numeric unitless or `px`
-/// `width` AND `height` attributes exist. Ignores `viewBox`, `%`, `em`, and missing sizes.
+/// `width` AND `height` attributes exist, named in lower case as XML requires. Ignores `viewBox`, `%`, `em`, and missing sizes.
 fn decode_svg_explicit_px(bytes: &[u8]) -> Option<(u32, u32)> {
     let head_len = bytes.len().min(SVG_HEADER_SCAN_LIMIT);
     let head = std::str::from_utf8(&bytes[..head_len])
@@ -164,9 +164,9 @@ fn decode_svg_explicit_px(bytes: &[u8]) -> Option<(u32, u32)> {
                 rest.split_at(end)
             }
         };
-        if name.eq_ignore_ascii_case("width") {
+        if name == "width" {
             width = Some(parse_svg_px(val)?);
-        } else if name.eq_ignore_ascii_case("height") {
+        } else if name == "height" {
             height = Some(parse_svg_px(val)?);
         }
     }
@@ -183,9 +183,8 @@ fn find_svg_open_tag(mut text: &str) -> Option<&str> {
         } else if tag.starts_with("<!") {
             ">"
         } else {
-            (tag.get(1..4)?.eq_ignore_ascii_case("svg")
-                && tag.as_bytes().get(4)?.is_ascii_whitespace())
-            .then_some(())?;
+            (tag.get(1..4)? == "svg" && tag.as_bytes().get(4)?.is_ascii_whitespace())
+                .then_some(())?;
             let body = &tag[5..];
             return Some(&body[..crate::sanitize::tag_end(body)?]);
         };
