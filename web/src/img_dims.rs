@@ -26,11 +26,27 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn decode_png(bytes: &[u8]) -> Option<(u32, u32)> {
-    let bytes = bytes.first_chunk::<24>()?;
-    (bytes.starts_with(b"\x89PNG\r\n\x1a\n") && &bytes[12..16] == b"IHDR").then_some(())?;
-    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
-    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-    valid(w, h)
+    let head = bytes.first_chunk::<24>()?;
+    (head.starts_with(b"\x89PNG\r\n\x1a\n") && &head[12..16] == b"IHDR").then_some(())?;
+    let w = u32::from_be_bytes(head[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(head[20..24].try_into().ok()?);
+    oriented((w, h), png_orientation(bytes))
+}
+
+/// The orientation in an `eXIf` chunk before the image data, which Chrome applies;
+/// one after the first `IDAT` it ignores.
+fn png_orientation(bytes: &[u8]) -> Option<u16> {
+    let mut rest = bytes.get(33..)?;
+    loop {
+        let (len, tail) = rest.split_first_chunk::<4>()?;
+        let len = u32::from_be_bytes(*len) as usize;
+        let (kind, data) = tail.split_first_chunk::<4>()?;
+        match kind {
+            b"IDAT" => return None,
+            b"eXIf" => return exif_orientation(data.get(..len)?),
+            _ => rest = data.get(len.checked_add(4)?..)?,
+        }
+    }
 }
 
 fn decode_gif(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -104,8 +120,11 @@ fn decode_jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
         }
         i += len;
     }
-    let (w, h) = frame?;
-    match exif.and_then(exif_orientation) {
+    oriented(frame?, exif.and_then(exif_orientation))
+}
+
+fn oriented((w, h): (u32, u32), orientation: Option<u16>) -> Option<(u32, u32)> {
+    match orientation {
         Some(5..=8) => valid(h, w),
         _ => valid(w, h),
     }
@@ -251,11 +270,11 @@ pub(crate) fn auto_css(plan: &Plan, site: usize, tag: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "img_dims_jpeg_tests.rs"]
-mod jpeg_tests;
-#[cfg(test)]
 #[path = "img_dims_header_tests.rs"]
 mod header_tests;
+#[cfg(test)]
+#[path = "img_dims_jpeg_tests.rs"]
+mod jpeg_tests;
 
 #[cfg(test)]
 mod tests {
