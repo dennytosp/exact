@@ -143,6 +143,7 @@ pub struct NumberOptions {
     pub style: NumberStyle,
     pub notation: NumberNotation,
     pub use_grouping: bool,
+    pub min_integer_digits: u8,
     pub min_fraction_digits: Option<u8>,
     pub max_fraction_digits: Option<u8>,
     pub rounding_mode: RoundingMode,
@@ -155,6 +156,7 @@ impl Default for NumberOptions {
             style: NumberStyle::Decimal,
             notation: NumberNotation::Standard,
             use_grouping: true,
+            min_integer_digits: 1,
             min_fraction_digits: None,
             max_fraction_digits: None,
             rounding_mode: RoundingMode::default(),
@@ -1277,6 +1279,7 @@ fn rounded_decimal(
         // ECMA-402 tests the rounded significand, including any change in compact exponent.
         dec.trim_end_if_integer();
     }
+    dec.pad_start(options.min_integer_digits.into());
     Ok((dec, exponent))
 }
 

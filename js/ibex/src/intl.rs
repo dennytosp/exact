@@ -29,6 +29,7 @@ use ibex_vm::string::{heap_string_to_rust, value_to_bool};
 use ibex_vm::{alloc_external_native_method, register_external_native, Vm, VmError};
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -319,13 +320,18 @@ fn read_opt_bool(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<bool>, 
     Ok(Some(truthy))
 }
 
-fn fraction_digits(vm: &mut Vm, val: JsValue, key: &str) -> Result<Option<u8>, JsValue> {
+fn digits(
+    vm: &mut Vm,
+    val: JsValue,
+    key: &str,
+    range: RangeInclusive<f64>,
+) -> Result<Option<u8>, JsValue> {
     if val.is_undefined() {
         return Ok(None);
     }
     // ECMA-402 DefaultNumberOption checks the bounds before truncation.
     let n = to_number(vm, val)?;
-    if !(0.0..=100.0).contains(&n) {
+    if !range.contains(&n) {
         return Err(vm.make_range_error(&format!("out-of-range option {key}")));
     }
     Ok(Some(n as u8))
@@ -420,6 +426,10 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
             NumberStyle::Currency { code, display }
         }
     };
+    const INTEGER: &str = "minimumIntegerDigits";
+    let vm = scope.vm();
+    let raw = read_option(vm, vm.root_at(r_opts), INTEGER)?;
+    let min_integer_digits = digits(vm, raw, INTEGER, 1.0..=21.0)?.unwrap_or(1);
     // SetNumberFormatDigitOptions reads both limits before the rounding options.
     // Keep them rooted until conversion since getters and valueOf can run JS.
     const MIN: &str = "minimumFractionDigits";
@@ -448,8 +458,8 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
             )),
         },
     )?;
-    let min_fraction_digits = fraction_digits(vm, vm.root_at(r_min), MIN)?;
-    let max_fraction_digits = fraction_digits(vm, vm.root_at(r_max), MAX)?;
+    let min_fraction_digits = digits(vm, vm.root_at(r_min), MIN, 0.0..=100.0)?;
+    let max_fraction_digits = digits(vm, vm.root_at(r_max), MAX, 0.0..=100.0)?;
     if let (Some(min), Some(max)) = (min_fraction_digits, max_fraction_digits) {
         if min > max {
             return Err(
@@ -470,6 +480,7 @@ fn parse_number_options(vm: &mut Vm, opts: JsValue) -> Result<NumberOptions, JsV
         style,
         notation,
         use_grouping: read_opt_bool(vm, vm.root_at(r_opts), "useGrouping")?.unwrap_or(true),
+        min_integer_digits,
         min_fraction_digits,
         max_fraction_digits,
         rounding_mode,
@@ -655,7 +666,7 @@ fn number_options_object(
     }
     let min = opts.min_fraction_digits.unwrap_or(0);
     let max = opts.max_fraction_digits.unwrap_or(0);
-    set("minimumIntegerDigits", Digits(1))?;
+    set("minimumIntegerDigits", Digits(opts.min_integer_digits))?;
     set("minimumFractionDigits", Digits(min))?;
     set("maximumFractionDigits", Digits(max))?;
     let combined = opts.max_fraction_digits.is_none();
