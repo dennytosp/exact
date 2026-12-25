@@ -254,11 +254,14 @@ fn is_ambiguous_slash_keyword(id: &str) -> bool {
     matches!(id, "of" | "await" | "yield")
 }
 
+/// Whether the last token is a property or private name (`a.b`, `a?.b`, `#b`), never a keyword.
 fn prev_was_member_dot(tokens: &[Tok<'_>]) -> bool {
-    tokens
-        .len()
-        .checked_sub(2)
-        .is_some_and(|idx| matches!(tokens[idx].kind, TokKind::Dot | TokKind::OptDot))
+    tokens.len().checked_sub(2).is_some_and(|idx| {
+        matches!(
+            tokens[idx].kind,
+            TokKind::Dot | TokKind::OptDot | TokKind::Other('#')
+        )
+    })
 }
 
 /// Whether `++`/`--` after `tokens` is a postfix update (same line, expression-ending operand).
