@@ -79,6 +79,33 @@ pub struct DateComponents {
     second: Option<Width>,
     /// ECMA-402 `fractionalSecondDigits`, from 1 to 3.
     pub fractional_second_digits: Option<u8>,
+    zone: Option<ZoneName>,
+}
+
+/// How to write a time zone. The packed data has no long or generic zone names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum ZoneName {
+    Short,
+    ShortOffset,
+    LongOffset,
+}
+
+impl ZoneName {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Short => "short",
+            Self::ShortOffset => "shortOffset",
+            Self::LongOffset => "longOffset",
+        }
+    }
+
+    fn style(self) -> ZoneStyle {
+        match self {
+            Self::Short => ZoneStyle::SpecificShort,
+            Self::ShortOffset => ZoneStyle::LocalizedOffsetShort,
+            Self::LongOffset => ZoneStyle::LocalizedOffsetLong,
+        }
+    }
 }
 
 /// The clock that `hour12` or `hourCycle` asks for in place of the locale's own.
@@ -170,7 +197,7 @@ impl DateTimeOptions {
 
 impl DateComponents {
     #[inline]
-    pub(crate) fn pack(self) -> [u8; 8] {
+    pub(crate) fn pack(self) -> [u8; 9] {
         let enc = |w: Option<Width>| w.map_or(0xff, |v| v as u8);
         [
             enc(self.weekday),
@@ -181,10 +208,20 @@ impl DateComponents {
             enc(self.minute),
             enc(self.second),
             self.fractional_second_digits.unwrap_or(0),
+            self.zone.map_or(0xff, |zone| zone as u8),
         ]
     }
 
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        if key == "timeZoneName" {
+            self.zone = Some(match value {
+                "short" | "long" | "shortGeneric" | "longGeneric" => ZoneName::Short,
+                "shortOffset" => ZoneName::ShortOffset,
+                "longOffset" => ZoneName::LongOffset,
+                _ => return Err(format!("invalid DateTimeFormat {key}: {value}")),
+            });
+            return Ok(());
+        }
         let field = match key {
             "weekday" => &mut self.weekday,
             "year" => &mut self.year,
@@ -260,12 +297,14 @@ impl DateComponents {
     }
 
     fn apply(mut self, fields: &mut FieldSetBuilder) {
-        if self == Self::default() {
+        // A zone name alone still needs a date to stand beside.
+        if (Self { zone: None, ..self }) == Self::default() {
             self.year = Some(Width::Numeric);
             self.month = Some(Width::Numeric);
             self.day = Some(Width::Numeric);
         }
         fields.time_precision = self.time_precision();
+        fields.zone_style = self.zone.map(ZoneName::style);
         // ICU uses the closest available field set for sparse combinations.
         let date = match (self.year, self.month, self.day, self.weekday) {
             (None, None, None, None) => None,
@@ -280,12 +319,11 @@ impl DateComponents {
             (_, Some(_), _, _) => Some(DateFields::M),
             _ => Some(DateFields::D),
         };
+        // A time or a zone needs a day beside it.
+        let needs_day = fields.time_precision.is_some() || fields.zone_style.is_some();
         fields.date_fields = match date {
-            // A time needs a whole date beside it.
-            Some(DateFields::Y | DateFields::YM) if fields.time_precision.is_some() => {
-                Some(DateFields::YMD)
-            }
-            Some(DateFields::M) if fields.time_precision.is_some() => Some(DateFields::MD),
+            Some(DateFields::Y | DateFields::YM) if needs_day => Some(DateFields::YMD),
+            Some(DateFields::M) if needs_day => Some(DateFields::MD),
             date => date,
         };
         fields.length = Some(match (self.month, self.weekday) {
@@ -316,6 +354,7 @@ pub struct DateTimePattern {
     pub minute: Option<&'static str>,
     pub second: Option<&'static str>,
     pub fractional_second_digits: Option<u8>,
+    pub time_zone_name: Option<&'static str>,
     pub date_style: Option<StyleLength>,
     pub time_style: Option<StyleLength>,
 }
@@ -346,6 +385,7 @@ impl DateTimePattern {
             minute: None,
             second: None,
             fractional_second_digits: options.components.fractional_second_digits,
+            time_zone_name: options.components.zone.map(ZoneName::name),
             date_style: options.date_style,
             time_style: options.time_style,
         };

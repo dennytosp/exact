@@ -141,3 +141,20 @@ fn hour12_and_hour_cycle_choose_the_clock() {
         rejects({ hourCycle: "24" });
     "#);
 }
+
+#[test]
+fn time_zone_name_labels_the_zone() {
+    run(r#"
+        const east = { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" };
+        check("en-US", { ...east, timeZoneName: "short" }, DAWN, "4:05 AM EST");
+        check("en-US", { ...east, timeZoneName: "shortOffset" }, DAWN, "4:05 AM GMT-5");
+        check("en-US", { ...east, timeZoneName: "longOffset" }, DAWN, "4:05 AM GMT-05:00");
+        const parts = new Intl.DateTimeFormat("en-US", { timeZoneName: "short", timeZone: "UTC" })
+            .formatToParts(DAWN).map(p => `${p.type}:${p.value}`);
+        if (!parts.includes("year:2026") || !parts.includes("timeZoneName:UTC"))
+            throw Error(parts.join());
+        resolves("en-US", { ...east, timeZoneName: "short" }, { timeZoneName: "short" });
+        rejects({ timeZoneName: "narrow" });
+        rejects({ timeZoneName: "short", timeStyle: "short" }, TypeError);
+    "#);
+}

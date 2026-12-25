@@ -795,6 +795,10 @@ fn parse_datetime_options(vm: &mut Vm, root: usize) -> Result<DateTimeOptions, J
         }
         components.fractional_second_digits = Some(n as u8);
     }
+    with_opt_str(vm, vm.root_at(root), "timeZoneName", |opt| match opt {
+        Some(value) => components.set("timeZoneName", value),
+        None => Ok(()),
+    })?;
     let options = DateTimeOptions {
         date_style: read_style(vm, vm.root_at(root), "dateStyle")?,
         time_style: read_style(vm, vm.root_at(root), "timeStyle")?,
@@ -879,6 +883,7 @@ fn datetime_options_object(
         ("minute", options.minute),
         ("second", options.second),
         ("fractionalSecondDigits", fraction.as_deref()),
+        ("timeZoneName", options.time_zone_name),
         ("dateStyle", options.date_style.map(StyleLength::as_str)),
         ("timeStyle", options.time_style.map(StyleLength::as_str)),
     ];
