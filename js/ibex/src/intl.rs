@@ -8,9 +8,9 @@ use crate::host::{borrow_vm_str, TurnCounters};
 use exact_js_api::RuntimeFault;
 use exact_js_intl_catalogue::catalogue::ResolvedNumberOptions;
 use exact_js_intl_catalogue::{
-    CurrencyDisplay, DateComponents, DateTimeOptions, DateTimePattern, FormatPart, IntlCatalogue,
-    ListKind, ListWidth, NumberNotation, NumberOptions, NumberStyle, PluralKind, RelativeNumeric,
-    RelativeUnit, RelativeWidth, RoundingMode, StyleLength, TrailingZeroDisplay,
+    CurrencyDisplay, DateComponents, DateTimeOptions, DateTimePattern, FormatPart, HourCycle,
+    IntlCatalogue, ListKind, ListWidth, NumberNotation, NumberOptions, NumberStyle, PluralKind,
+    RelativeNumeric, RelativeUnit, RelativeWidth, RoundingMode, StyleLength, TrailingZeroDisplay,
 };
 use ibex_heap::{CellHeader, CellKind, ElementsKind};
 use ibex_value::{HeapPtr32, Value as JsValue};
@@ -761,9 +761,24 @@ fn parts_array(vm: &mut Vm, parts: &[FormatPart]) -> Result<JsValue, JsValue> {
 }
 
 fn parse_datetime_options(vm: &mut Vm, root: usize) -> Result<DateTimeOptions, JsValue> {
+    let hour12 = read_opt_bool(vm, vm.root_at(root), "hour12")?;
+    let hour_cycle = with_opt_str(vm, vm.root_at(root), "hourCycle", |opt| match opt {
+        None => Ok(None),
+        Some(name) => HourCycle::from_name(name)
+            .map(Some)
+            .ok_or_else(|| format!("unsupported DateTimeFormat hourCycle: {name}")),
+    })?;
+    // hour12 takes precedence over hourCycle.
+    let hour_cycle = match hour12 {
+        Some(true) => Some(HourCycle::Clock12),
+        Some(false) => Some(HourCycle::Clock24),
+        None => hour_cycle,
+    };
     let time_zone = read_opt_str(vm, vm.root_at(root), "timeZone")?;
     let mut components = DateComponents::default();
-    for key in ["weekday", "year", "month", "day"] {
+    for key in [
+        "weekday", "year", "month", "day", "hour", "minute", "second",
+    ] {
         with_opt_str(vm, vm.root_at(root), key, |opt| {
             if let Some(value) = opt {
                 components.set(key, value)?;
@@ -771,10 +786,20 @@ fn parse_datetime_options(vm: &mut Vm, root: usize) -> Result<DateTimeOptions, J
             Ok(())
         })?;
     }
+    const FRACTION: &str = "fractionalSecondDigits";
+    let raw = read_option(vm, vm.root_at(root), FRACTION)?;
+    if !raw.is_undefined() {
+        let n = to_number(vm, raw)?;
+        if !(1.0..=3.0).contains(&n) {
+            return Err(vm.make_range_error(&format!("out-of-range option {FRACTION}")));
+        }
+        components.fractional_second_digits = Some(n as u8);
+    }
     let options = DateTimeOptions {
         date_style: read_style(vm, vm.root_at(root), "dateStyle")?,
         time_style: read_style(vm, vm.root_at(root), "timeStyle")?,
         time_zone,
+        hour_cycle,
         components,
     };
     options
@@ -837,6 +862,7 @@ fn datetime_options_object(
     options: &DateTimePattern,
     zone: &str,
 ) -> Result<JsValue, JsValue> {
+    let fraction = options.fractional_second_digits.map(|n| n.to_string());
     let fields = [
         ("locale", Some(options.locale.as_str())),
         ("calendar", Some(options.calendar)),
@@ -849,6 +875,10 @@ fn datetime_options_object(
         ("year", options.year),
         ("month", options.month),
         ("day", options.day),
+        ("hour", options.hour),
+        ("minute", options.minute),
+        ("second", options.second),
+        ("fractionalSecondDigits", fraction.as_deref()),
         ("dateStyle", options.date_style.map(StyleLength::as_str)),
         ("timeStyle", options.time_style.map(StyleLength::as_str)),
     ];
@@ -860,11 +890,11 @@ fn datetime_options_object(
     for (key, text) in fields {
         let Some(text) = text else { continue };
         let atom = scope.vm().roots.atoms.intern(key);
-        let value = if key == "hour12" {
-            JsValue::from_bool(matches!(text, "h11" | "h12"))
-        } else {
-            ibex_seam::intern_host_string(scope.vm(), text)
-                .map_err(|_| scope.vm().make_range_error("out of memory"))?
+        let value = match key {
+            "hour12" => JsValue::from_bool(matches!(text, "h11" | "h12")),
+            "fractionalSecondDigits" => JsValue::from_i32(text.parse().unwrap_or(0)),
+            _ => ibex_seam::intern_host_string(scope.vm(), text)
+                .map_err(|_| scope.vm().make_range_error("out of memory"))?,
         };
         let ptr = scope.get_ptr(obj);
         put_own_prop_unchecked(scope.vm(), ptr, atom, value)

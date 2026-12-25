@@ -10,8 +10,10 @@ use crate::cache::{
     hash_relative_key, number_opts_match, BoundedCache, FNV_OFFSET,
 };
 use crate::datetime::{
-    resolve_datetime_fields, DateComponents, DateParts, DateProvider, DateTimePattern,
+    resolve_datetime_fields, DateComponents, DateParts, DateProvider, DateTimePattern, HourCycle,
+    PaddedParts,
 };
+pub use crate::datetime::{DateTimeOptions, StyleLength};
 use crate::number_parts::{tagged, NumberParts};
 use crate::FormatPart;
 use chrono_tz::Tz;
@@ -20,7 +22,7 @@ use icu_calendar::Date;
 use icu_casemap::CaseMapper;
 use icu_datetime::fieldsets::enums::CompositeFieldSet;
 use icu_datetime::input::{DateTime, Time, ZonedDateTime};
-use icu_datetime::{DateTimeFormatter, FormattedDateTime};
+use icu_datetime::{DateTimeFormatter, DateTimeFormatterPreferences};
 use icu_decimal::options::{
     CompactDecimalFormatterOptions, DecimalFormatterOptions, GroupingStrategy,
 };
@@ -164,33 +166,6 @@ impl Default for NumberOptions {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum StyleLength {
-    Full,
-    Long,
-    Medium,
-    Short,
-}
-
-impl StyleLength {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Full => "full",
-            Self::Long => "long",
-            Self::Medium => "medium",
-            Self::Short => "short",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct DateTimeOptions {
-    pub date_style: Option<StyleLength>,
-    pub time_style: Option<StyleLength>,
-    pub time_zone: Option<String>,
-    pub components: DateComponents,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PluralKind {
     Cardinal,
     Ordinal,
@@ -240,12 +215,14 @@ struct DateKey {
     locale: String,
     date_style: Option<StyleLength>,
     time_style: Option<StyleLength>,
+    hour_cycle: Option<HourCycle>,
     components: DateComponents,
 }
 
 struct CachedDateTimeFmt {
     formatter: DateTimeFormatter<CompositeFieldSet>,
     pattern: Arc<DateTimePattern>,
+    zero: Option<String>,
 }
 
 struct CachedNumberFmt {
@@ -630,17 +607,28 @@ impl IntlCatalogue {
                 k.locale == tag
                     && k.date_style == options.date_style
                     && k.time_style == options.time_style
+                    && k.hour_cycle == options.hour_cycle
                     && k.components == options.components
             })
         };
         if let Some(idx) = lookup(hash_date_key(locale_tag, options), locale_tag) {
             return Ok(&self.datetimes.entries[idx].1);
         }
-        let (canonical_locale, locale) = canonicalize_locale_for_cache(locale_tag, true)?;
+        let (canonical_locale, mut locale) = canonicalize_locale_for_cache(locale_tag, true)?;
         let canonical_str = canonical_locale.as_str();
         let hash = hash_date_key(canonical_str, options);
         if let Some(idx) = lookup(hash, canonical_str) {
             return Ok(&self.datetimes.entries[idx].1);
+        }
+        let mut prefs = DateTimeFormatterPreferences::from(&locale);
+        if let Some(cycle) = options.hour_cycle {
+            cycle.apply(&mut prefs, &mut locale);
+        } else if let Some(hour) = options.components.hour_beside_weekday() {
+            let hour = self.ensure_datetime_formatter(canonical_str, &hour)?;
+            let clock = hour.pattern.hour_cycle;
+            if clock == Some("h23") {
+                HourCycle::H23.apply(&mut prefs, &mut locale);
+            }
         }
         let source = FormatterData {
             provider: &self.provider,
@@ -650,9 +638,8 @@ impl IntlCatalogue {
             data: source.as_deserializing(),
             components: options.components,
         };
-        let formatter =
-            DateTimeFormatter::try_new_unstable(&data, (&locale).into(), options.fieldset()?)
-                .map_err(|e| format!("DateTimeFormatter({locale_tag}): {e}"))?;
+        let formatter = DateTimeFormatter::try_new_unstable(&data, prefs, options.fieldset()?)
+            .map_err(|e| format!("DateTimeFormatter({locale_tag}): {e}"))?;
         // Name-only patterns never request digits. Use the same locale fallback
         // as NumberFormat and reuse its cached formatter in that case.
         let numbering_system = match source.numbering_system.get() {
@@ -669,15 +656,26 @@ impl IntlCatalogue {
             options,
             numbering_system,
         )?);
+        let padded = options.components.needs_padding();
+        let zero = padded
+            .then(|| self.format_number(canonical_str, &NumberOptions::default(), 0.0))
+            .transpose()?;
         let key = DateKey {
             locale: canonical_locale.into_string(),
             date_style: options.date_style,
             time_style: options.time_style,
+            hour_cycle: options.hour_cycle,
             components: options.components,
         };
-        let idx = self
-            .datetimes
-            .insert(hash, key, CachedDateTimeFmt { formatter, pattern });
+        let idx = self.datetimes.insert(
+            hash,
+            key,
+            CachedDateTimeFmt {
+                formatter,
+                pattern,
+                zero,
+            },
+        );
         self.formatter_builds += 1;
         Ok(&self.datetimes.entries[idx].1)
     }
@@ -737,9 +735,10 @@ impl IntlCatalogue {
         epoch_ms: i64,
         out: &mut String,
     ) -> Result<(), String> {
-        self.formatted_datetime(locale_tag, options, epoch_ms)?
-            .write_to(out)
-            .map_err(|e| e.to_string())
+        let mut sink = CoreWriteAsPartsWrite(std::mem::take(out));
+        let res = self.write_datetime(locale_tag, options, epoch_ms, &mut sink);
+        *out = sink.0;
+        res
     }
 
     pub fn format_datetime_parts(
@@ -749,29 +748,27 @@ impl IntlCatalogue {
         epoch_ms: i64,
     ) -> Result<Vec<FormatPart>, String> {
         let mut out = DateParts::with_capacity(16);
-        self.formatted_datetime(locale_tag, options, epoch_ms)?
-            .write_to_parts(&mut out)
-            .map_err(|e| e.to_string())?;
+        self.write_datetime(locale_tag, options, epoch_ms, &mut out)?;
         Ok(out.0)
     }
 
-    fn formatted_datetime(
+    fn write_datetime(
         &mut self,
         locale_tag: &str,
         options: &DateTimeOptions,
         epoch_ms: i64,
-    ) -> Result<FormattedDateTime<'_>, String> {
+        sink: &mut impl PartsWrite,
+    ) -> Result<(), String> {
         let (tz, bcp47_tz) = self.time_zone(options)?;
         let (year, month, day, hour, minute, second, utc_off) =
             resolve_datetime_fields(tz, epoch_ms)?;
         let iso_date = Date::try_new_iso(year, month, day)
             .map_err(|e| format!("invalid calendar date: {e}"))?;
-        let icu_time =
-            Time::try_new(hour, minute, second, 0).map_err(|e| format!("invalid time: {e}"))?;
+        let nanosecond = epoch_ms.rem_euclid(1000) as u32 * 1_000_000;
+        let icu_time = Time::try_new(hour, minute, second, nanosecond)
+            .map_err(|e| format!("invalid time: {e}"))?;
 
-        let dtf = &self
-            .ensure_datetime_formatter(locale_tag, options)?
-            .formatter;
+        let cached = self.ensure_datetime_formatter(locale_tag, options)?;
         let zone_info = bcp47_tz.with_offset(Some(utc_off)).at_date_time(DateTime {
             date: iso_date,
             time: icu_time,
@@ -781,7 +778,16 @@ impl IntlCatalogue {
             time: icu_time,
             zone: zone_info,
         };
-        Ok(dtf.format(&zdt))
+        let formatted = cached.formatter.format(&zdt);
+        match &cached.zero {
+            Some(zero) => formatted.write_to_parts(&mut PaddedParts {
+                sink,
+                components: options.components,
+                zero,
+            }),
+            None => formatted.write_to_parts(sink),
+        }
+        .map_err(|e| e.to_string())
     }
 
     fn ensure_plural_rules(&mut self, locale_tag: &str, kind: PluralKind) -> Result<usize, String> {

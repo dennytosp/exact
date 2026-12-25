@@ -173,6 +173,7 @@ pub(crate) fn hash_date_key(locale: &str, options: &DateTimeOptions) -> u64 {
     let mut h = fnv_str(FNV_OFFSET, locale);
     h = fnv_u8(h, options.date_style.map_or(0xff, |s| s as u8));
     h = fnv_u8(h, options.time_style.map_or(0xff, |s| s as u8));
+    h = fnv_u8(h, options.hour_cycle.map_or(0xff, |c| c as u8));
     fnv_bytes(h, &options.components.pack())
 }
 

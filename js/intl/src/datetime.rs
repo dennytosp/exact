@@ -1,23 +1,52 @@
-use crate::{DateTimeOptions, FormatPart, StyleLength};
+use crate::FormatPart;
 use chrono::{Datelike, Offset, TimeZone as ChronoTzTrait, Timelike};
 use chrono_tz::Tz;
 use icu_calendar::{Calendar, Date};
 use icu_datetime::fieldsets::builder::{DateFields, FieldSetBuilder, ZoneStyle};
 use icu_datetime::fieldsets::enums::CompositeFieldSet;
 use icu_datetime::input::{DateTime, Time, ZonedDateTime};
-use icu_datetime::options::{Alignment, Length, TimePrecision, YearStyle};
+use icu_datetime::options::{Length, SubsecondDigits, TimePrecision, YearStyle};
 use icu_datetime::provider::fields::{FieldLength, FieldSymbol, Hour};
 use icu_datetime::provider::names::{MonthNames, WeekdayNames};
 use icu_datetime::provider::pattern::{runtime::Pattern, PatternItem};
 use icu_datetime::provider::semantic_skeletons::marker_attrs;
-use icu_datetime::DateTimeFormatter;
+use icu_datetime::{parts, DateTimeFormatter, DateTimeFormatterPreferences};
+use icu_locale_core::extensions::unicode::key;
 use icu_locale_core::{subtags::Subtag, Locale};
 use icu_provider::prelude::*;
 use icu_time::zone::UtcOffset;
 use std::any::TypeId;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use writeable::adapters::CoreWriteAsPartsWrite;
 use writeable::{Part, PartsWrite};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StyleLength {
+    Full,
+    Long,
+    Medium,
+    Short,
+}
+
+impl StyleLength {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Long => "long",
+            Self::Medium => "medium",
+            Self::Short => "short",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DateTimeOptions {
+    pub date_style: Option<StyleLength>,
+    pub time_style: Option<StyleLength>,
+    pub time_zone: Option<String>,
+    pub hour_cycle: Option<HourCycle>,
+    pub components: DateComponents,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Width {
@@ -45,6 +74,54 @@ pub struct DateComponents {
     year: Option<Width>,
     month: Option<Width>,
     day: Option<Width>,
+    hour: Option<Width>,
+    minute: Option<Width>,
+    second: Option<Width>,
+    /// ECMA-402 `fractionalSecondDigits`, from 1 to 3.
+    pub fractional_second_digits: Option<u8>,
+}
+
+/// The clock that `hour12` or `hourCycle` asks for in place of the locale's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HourCycle {
+    H11,
+    H12,
+    H23,
+    /// The locale's choice of a 12-hour or a 24-hour clock.
+    Clock12,
+    Clock24,
+}
+
+impl HourCycle {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "h11" => Self::H11,
+            "h12" => Self::H12,
+            // ICU4X has no clock that counts midnight as 24.
+            "h23" | "h24" => Self::H23,
+            _ => return None,
+        })
+    }
+
+    /// Override the clock of `prefs`. The resolved locale keeps an `hc` keyword only when
+    /// it asks for the same clock.
+    pub(crate) fn apply(self, prefs: &mut DateTimeFormatterPreferences, locale: &mut Locale) {
+        let (cycle, name) = match self {
+            Self::H11 => (icu_datetime::preferences::HourCycle::H11, "h11"),
+            Self::H12 => (icu_datetime::preferences::HourCycle::H12, "h12"),
+            Self::H23 => (icu_datetime::preferences::HourCycle::H23, "h23"),
+            Self::Clock12 => (icu_datetime::preferences::HourCycle::Clock12, ""),
+            Self::Clock24 => (icu_datetime::preferences::HourCycle::Clock24, ""),
+        };
+        prefs.hour_cycle = Some(cycle);
+        let keywords = &mut locale.extensions.unicode.keywords;
+        if keywords
+            .get(&key!("hc"))
+            .is_some_and(|v| v.to_string() != name)
+        {
+            keywords.remove(key!("hc"));
+        }
+    }
 }
 
 impl DateTimeOptions {
@@ -52,7 +129,7 @@ impl DateTimeOptions {
         if self.components != DateComponents::default()
             && (self.date_style.is_some() || self.time_style.is_some())
         {
-            return Err("DateTimeFormat cannot combine date fields with styles");
+            return Err("DateTimeFormat cannot combine date or time fields with styles");
         }
         Ok(())
     }
@@ -93,13 +170,17 @@ impl DateTimeOptions {
 
 impl DateComponents {
     #[inline]
-    pub(crate) fn pack(self) -> [u8; 4] {
+    pub(crate) fn pack(self) -> [u8; 8] {
         let enc = |w: Option<Width>| w.map_or(0xff, |v| v as u8);
         [
             enc(self.weekday),
             enc(self.year),
             enc(self.month),
             enc(self.day),
+            enc(self.hour),
+            enc(self.minute),
+            enc(self.second),
+            self.fractional_second_digits.unwrap_or(0),
         ]
     }
 
@@ -109,17 +190,73 @@ impl DateComponents {
             "year" => &mut self.year,
             "month" => &mut self.month,
             "day" => &mut self.day,
+            "hour" => &mut self.hour,
+            "minute" => &mut self.minute,
+            "second" => &mut self.second,
             _ => return Err(format!("unknown DateTimeFormat field: {key}")),
         };
         *field = Some(match (key, value) {
-            ("year" | "month" | "day", "numeric") => Width::Numeric,
-            ("year" | "month" | "day", "2-digit") => Width::TwoDigit,
             ("month" | "weekday", "short") => Width::Short,
             ("month" | "weekday", "long") => Width::Long,
             ("month" | "weekday", "narrow") => Width::Narrow,
+            (key, "numeric") if key != "weekday" => Width::Numeric,
+            (key, "2-digit") if key != "weekday" => Width::TwoDigit,
             _ => return Err(format!("invalid DateTimeFormat {key}: {value}")),
         });
         Ok(())
+    }
+
+    /// ICU4X pads the date and the time together or not at all, so padding is ours.
+    fn padded(self, part: Part) -> bool {
+        let width = match part {
+            parts::MONTH => self.month,
+            parts::DAY => self.day,
+            parts::HOUR => self.hour,
+            _ => None,
+        };
+        width == Some(Width::TwoDigit)
+    }
+
+    /// ICU4X writes a weekday with only an hour on the 12-hour clock in every locale.
+    /// Answer the hour alone, whose pattern has the locale's own clock.
+    pub(crate) fn hour_beside_weekday(self) -> Option<DateTimeOptions> {
+        let hour = Self {
+            hour: self.hour,
+            ..Self::default()
+        };
+        let weekday = Self {
+            weekday: self.weekday,
+            ..hour
+        };
+        let alone = self.hour.is_some() && self.weekday.is_some() && self == weekday;
+        alone.then(|| DateTimeOptions {
+            components: hour,
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn needs_padding(self) -> bool {
+        [parts::MONTH, parts::DAY, parts::HOUR]
+            .into_iter()
+            .any(|part| self.padded(part))
+    }
+
+    /// Every ICU time starts at the hour and shows each unit down to its precision.
+    fn time_precision(self) -> Option<TimePrecision> {
+        if let Some(digits) = self.fractional_second_digits {
+            return Some(TimePrecision::Subsecond(match digits {
+                1 => SubsecondDigits::S1,
+                2 => SubsecondDigits::S2,
+                _ => SubsecondDigits::S3,
+            }));
+        }
+        if self.second.is_some() {
+            Some(TimePrecision::Second)
+        } else if self.minute.is_some() {
+            Some(TimePrecision::Minute)
+        } else {
+            self.hour.map(|_| TimePrecision::Hour)
+        }
     }
 
     fn apply(mut self, fields: &mut FieldSetBuilder) {
@@ -128,19 +265,29 @@ impl DateComponents {
             self.month = Some(Width::Numeric);
             self.day = Some(Width::Numeric);
         }
+        fields.time_precision = self.time_precision();
         // ICU uses the closest available field set for sparse combinations.
-        fields.date_fields = Some(match (self.year, self.month, self.day, self.weekday) {
-            (Some(_), _, _, Some(_)) => DateFields::YMDE,
-            (_, Some(_), _, Some(_)) => DateFields::MDE,
-            (_, _, Some(_), Some(_)) => DateFields::DE,
-            (_, _, _, Some(_)) => DateFields::E,
-            (Some(_), _, Some(_), _) => DateFields::YMD,
-            (Some(_), Some(_), _, _) => DateFields::YM,
-            (Some(_), _, _, _) => DateFields::Y,
-            (_, Some(_), Some(_), _) => DateFields::MD,
-            (_, Some(_), _, _) => DateFields::M,
-            _ => DateFields::D,
-        });
+        let date = match (self.year, self.month, self.day, self.weekday) {
+            (None, None, None, None) => None,
+            (Some(_), _, _, Some(_)) => Some(DateFields::YMDE),
+            (_, Some(_), _, Some(_)) => Some(DateFields::MDE),
+            (_, _, Some(_), Some(_)) => Some(DateFields::DE),
+            (_, _, _, Some(_)) => Some(DateFields::E),
+            (Some(_), _, Some(_), _) => Some(DateFields::YMD),
+            (Some(_), Some(_), _, _) => Some(DateFields::YM),
+            (Some(_), _, _, _) => Some(DateFields::Y),
+            (_, Some(_), Some(_), _) => Some(DateFields::MD),
+            (_, Some(_), _, _) => Some(DateFields::M),
+            _ => Some(DateFields::D),
+        };
+        fields.date_fields = match date {
+            // A time needs a whole date beside it.
+            Some(DateFields::Y | DateFields::YM) if fields.time_precision.is_some() => {
+                Some(DateFields::YMD)
+            }
+            Some(DateFields::M) if fields.time_precision.is_some() => Some(DateFields::MD),
+            date => date,
+        };
         fields.length = Some(match (self.month, self.weekday) {
             (Some(Width::Long | Width::Short | Width::Narrow), _) | (None, Some(Width::Long)) => {
                 Length::Long
@@ -150,9 +297,6 @@ impl DateComponents {
         });
         if self.year == Some(Width::Numeric) {
             fields.year_style = Some(YearStyle::Full);
-        }
-        if self.day == Some(Width::TwoDigit) || self.month == Some(Width::TwoDigit) {
-            fields.alignment = Some(Alignment::Column);
         }
     }
 }
@@ -168,6 +312,10 @@ pub struct DateTimePattern {
     pub year: Option<&'static str>,
     pub month: Option<&'static str>,
     pub day: Option<&'static str>,
+    pub hour: Option<&'static str>,
+    pub minute: Option<&'static str>,
+    pub second: Option<&'static str>,
+    pub fractional_second_digits: Option<u8>,
     pub date_style: Option<StyleLength>,
     pub time_style: Option<StyleLength>,
 }
@@ -194,16 +342,24 @@ impl DateTimePattern {
             year: None,
             month: options.components.month.and_then(Width::name),
             day: None,
+            hour: None,
+            minute: None,
+            second: None,
+            fractional_second_digits: options.components.fractional_second_digits,
             date_style: options.date_style,
             time_style: options.time_style,
         };
         if options.date_style.is_none() || options.time_style.is_some() {
-            resolved.read_fields(formatter);
+            resolved.read_fields(formatter, options.components);
         }
         Ok(resolved)
     }
 
-    fn read_fields(&mut self, formatter: &DateTimeFormatter<CompositeFieldSet>) {
+    fn read_fields(
+        &mut self,
+        formatter: &DateTimeFormatter<CompositeFieldSet>,
+        components: DateComponents,
+    ) {
         // ICU4X selects a pattern for a date. Use a fixed modern year so a
         // historical era or the host clock cannot affect the reported fields.
         let date = Date::try_new_iso(2000, 1, 1).expect("valid reference date");
@@ -228,7 +384,13 @@ impl DateTimePattern {
             if self.date_style.is_some() || self.time_style.is_some() {
                 continue;
             }
-            let width = if field.length == FieldLength::Two {
+            let part = match field.symbol {
+                FieldSymbol::Month(_) => parts::MONTH,
+                FieldSymbol::Day(_) => parts::DAY,
+                FieldSymbol::Hour(_) => parts::HOUR,
+                _ => parts::YEAR,
+            };
+            let width = if field.length == FieldLength::Two || components.padded(part) {
                 "2-digit"
             } else {
                 "numeric"
@@ -249,6 +411,11 @@ impl DateTimePattern {
                     self.month = Some(width);
                 }
                 FieldSymbol::Day(_) => self.day = Some(width),
+                FieldSymbol::Hour(_) => self.hour = Some(width),
+                FieldSymbol::Minute => self.minute = Some(width),
+                FieldSymbol::Second(_) | FieldSymbol::DecimalSecond(_) => {
+                    self.second = Some(width);
+                }
                 _ => {}
             }
         }
@@ -307,6 +474,42 @@ impl<M: DataMarker, P: DataProvider<M>> DataProvider<M> for DateProvider<P> {
     }
 }
 
+/// Pads a single digit in each part that asks for two.
+pub(crate) struct PaddedParts<'a, S> {
+    pub(crate) sink: &'a mut S,
+    pub(crate) components: DateComponents,
+    /// Zero in the formatter's numbering system.
+    pub(crate) zero: &'a str,
+}
+
+impl<S: PartsWrite> fmt::Write for PaddedParts<'_, S> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.sink.write_str(text)
+    }
+}
+
+impl<S: PartsWrite> PartsWrite for PaddedParts<'_, S> {
+    type SubPartsWrite = CoreWriteAsPartsWrite<crate::blob::StackLocale>;
+
+    fn with_part(
+        &mut self,
+        part: Part,
+        mut write: impl FnMut(&mut Self::SubPartsWrite) -> fmt::Result,
+    ) -> fmt::Result {
+        let mut text = CoreWriteAsPartsWrite(crate::blob::StackLocale::empty());
+        write(&mut text)?;
+        let text = text.0.as_str();
+        let mut chars = text.chars();
+        let digit = chars.next().is_some_and(char::is_numeric) && chars.next().is_none();
+        self.sink.with_part(part, |w| {
+            if digit && self.components.padded(part) {
+                w.write_str(self.zero)?;
+            }
+            w.write_str(text)
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DateParts(pub(crate) Vec<FormatPart>);
 
@@ -357,6 +560,12 @@ pub(crate) fn resolve_datetime_fields(
 }
 
 impl DateParts {
+    fn push(&mut self, part_type: &'static str, value: String) {
+        if !value.is_empty() {
+            self.0.push(FormatPart { part_type, value });
+        }
+    }
+
     #[inline]
     pub(crate) fn with_capacity(cap: usize) -> Self {
         Self(Vec::with_capacity(cap))
@@ -392,12 +601,15 @@ impl PartsWrite for DateParts {
         let mut text = CoreWriteAsPartsWrite(crate::blob::StackLocale::empty());
         write(&mut text)?;
         // ICU4X can leave an empty field before falling back to a GMT offset.
-        let value = text.0.into_string();
-        if !value.is_empty() {
-            self.0.push(FormatPart {
-                part_type: part.value,
-                value,
-            });
+        let mut value = text.0.into_string();
+        // ICU4X writes the fraction inside the second. ECMA-402 has a part for each.
+        let point = value.find(|c: char| part == parts::SECOND && !c.is_numeric());
+        let fraction = point.map(|at| value.split_off(at));
+        self.push(part.value, value);
+        if let Some(mut separator) = fraction {
+            let digits = separator.split_off(separator.find(char::is_numeric).unwrap_or(0));
+            self.push("literal", separator);
+            self.push("fractionalSecond", digits);
         }
         Ok(())
     }

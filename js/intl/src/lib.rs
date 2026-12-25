@@ -22,7 +22,7 @@ pub use catalogue::{
     NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth,
     RoundingMode, StyleLength, TrailingZeroDisplay, MAX_FORMATTER_CACHE_ENTRIES,
 };
-pub use datetime::{DateComponents, DateTimePattern};
+pub use datetime::{DateComponents, DateTimePattern, HourCycle};
 
 /// A localized field or literal in ECMA-402 output.
 #[derive(Clone, Debug, PartialEq, Eq)]
