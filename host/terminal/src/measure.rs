@@ -175,9 +175,10 @@ fn longest_piece(text: &str, preserve_ws: bool) -> usize {
         let may_end = line_ends(raw, preserve_ws);
         let mut cols = 0;
         for (start, g) in raw.grapheme_indices(true) {
-            cols += cluster_cols(g);
-            // A collapsible space takes no column at the end of the line.
-            if preserve_ws || g != " " {
+            let width = cluster_cols(g);
+            cols += width;
+            // A collapsible space counts only when a cluster with a column follows it.
+            if width != 0 && (preserve_ws || g != " ") {
                 widest = widest.max(cols);
             }
             if may_end(g, start + g.len()) {
@@ -282,6 +283,13 @@ mod tests {
         assert_eq!(cells("日本語", Anywhere, WhiteSpace::Normal), [2., 3.]);
         assert_eq!(cells("日本。", Normal, WhiteSpace::Normal), [4., 2.]);
         assert_eq!(cells("é well-known", Normal, WhiteSpace::Normal), [5., 3.]);
+        // A space before a line break or a zero-width space ends its line.
+        assert_eq!(cells("éa \r\na a", Normal, WhiteSpace::Normal), [2., 3.]);
+        assert_eq!(
+            cells("éa \u{200B}a a", Normal, WhiteSpace::Normal),
+            [2., 3.]
+        );
+        assert_eq!(cells("éa   b", Normal, WhiteSpace::PreWrap), [3., 2.]);
         assert_eq!(cells("", Normal, WhiteSpace::Normal), [0., 1.]);
         for unwrapped in [WhiteSpace::Nowrap, WhiteSpace::Pre] {
             assert_eq!(
