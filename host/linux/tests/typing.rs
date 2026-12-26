@@ -532,14 +532,17 @@ fn computed_shortcuts_ignore_bad_chords_and_keep_the_rest_of_the_list() {
 fn typing_stops_at_a_fields_maxlength() {
     let page = r#"component App
   state name = ""
+  state inputs = 0
   action rename(v: string)
     name = v
+    inputs = inputs + 1
   view
     column gap=4 padding=8
       input value=name input=rename maxlength=3 aria-label="Name" testId="name"
       input maxlength=3 aria-label="Free" testId="free"
       input type="number" maxlength=1 aria-label="Count" testId="count"
       text name testId="shown"
+      text `${inputs}` testId="inputs"
 "#;
     let mut host = boot(page);
     focus(&mut host, "name");
@@ -547,6 +550,11 @@ fn typing_stops_at_a_fields_maxlength() {
         strike(&mut host, code);
     }
     assert_eq!(text(&host, "shown"), "hid");
+    assert_eq!(
+        text(&host, "inputs"),
+        "3",
+        "a key that does not fit sends no input"
+    );
     strike(&mut host, BACKSPACE);
     strike(&mut host, Z);
     assert_eq!(
