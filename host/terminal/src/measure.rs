@@ -102,8 +102,7 @@ pub(crate) fn rows(
         offset += raw.len() + 1;
         // LF has already been split out, so each ASCII byte is a cluster.
         let ascii = raw.is_ascii();
-        let may_end = max_cols.map(|_| line_ends(raw, preserve_ws));
-        let may_end = move |g: &str, at| may_end.as_ref().is_some_and(|ends| ends(g, at));
+        let may_end = line_ends(raw, max_cols.is_some(), preserve_ws);
         let mut next_row = Some(0);
         std::iter::from_fn(move || {
             let mut start = next_row.take()?;
@@ -124,7 +123,7 @@ pub(crate) fn rows(
                 let width = cluster_cols(g);
                 if width == 0 {
                     // A zero-width space takes no column and allows a break.
-                    if cols > 0 && may_end(g, end) {
+                    if ink.1 > 0 && may_end(g, end) {
                         line_end = Some((end, ink));
                     }
                     continue;
@@ -155,9 +154,10 @@ pub(crate) fn rows(
 
 /// Whether a line of `raw` may end after a cluster, given the cluster and its end offset
 /// (LLP 1211 D2): after a space in ASCII, and where UAX #14 allows in other text.
-/// Kept spaces take columns, so a line may also end between two of them.
-fn line_ends(raw: &str, preserve_ws: bool) -> impl Fn(&str, usize) -> bool + '_ {
-    let breaks = (!raw.is_ascii()).then(|| exact_text::linebreak::boundaries(raw));
+/// Kept spaces take columns, so a line may also end between two of them. Text that does
+/// not wrap skips the search for UAX #14 opportunities, which it has no use for.
+fn line_ends(raw: &str, wraps: bool, preserve_ws: bool) -> impl Fn(&str, usize) -> bool + '_ {
+    let breaks = (wraps && !raw.is_ascii()).then(|| exact_text::linebreak::boundaries(raw));
     move |g, at| match &breaks {
         None => g == " ",
         Some(breaks) => {
@@ -172,7 +172,7 @@ fn line_ends(raw: &str, preserve_ws: bool) -> impl Fn(&str, usize) -> bool + '_ 
 fn longest_piece(text: &str, preserve_ws: bool) -> usize {
     let mut widest = 0;
     for raw in text.split('\n') {
-        let may_end = line_ends(raw, preserve_ws);
+        let may_end = line_ends(raw, true, preserve_ws);
         let mut cols = 0;
         for (start, g) in raw.grapheme_indices(true) {
             let width = cluster_cols(g);
@@ -326,9 +326,17 @@ mod tests {
         assert_eq!(texts("a well-knownxx", 7), ["a", "well-kn", "ownxx"]);
         assert_eq!(texts("é well-knownxx", 7), ["é well-", "knownxx"]);
         assert_eq!(texts("ab cd\u{200B}ef", 6), ["ab cd", "ef"]);
+        // Nothing before the zero-width space is painted, so no row ends there.
+        assert_eq!(texts(" \u{200B}ab", 2), [" \u{200B}a", "b"]);
         // Kept spaces that overflow leave the word before them on its row.
         let kept = rows("éa bb   c", Some(6), true).map(|(_, row, _)| row);
         assert_eq!(kept.collect::<Vec<_>>(), ["éa bb ", "  c"]);
+    }
+
+    #[test]
+    fn text_that_does_not_wrap_skips_the_uax14_search() {
+        assert!(line_ends("日本", true, false)("日", 3));
+        assert!(!line_ends("日本", false, false)("日", 3));
     }
 
     /// A word that fills the row ends it, and the space after it hangs past the edge, as
