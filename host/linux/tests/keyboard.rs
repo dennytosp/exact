@@ -23,7 +23,11 @@ struct Asked {
 }
 
 fn boot() -> (Host, Rc<RefCell<Asked>>) {
-    let plan = contract::compile(PAGE).unwrap_or_else(|e| panic!("{e:?}"));
+    boot_page(PAGE)
+}
+
+fn boot_page(page: &str) -> (Host, Rc<RefCell<Asked>>) {
+    let plan = contract::compile(page).unwrap_or_else(|e| panic!("{e:?}"));
     let mut host: Host = Host::boot(plan, "/", (), (), SMALL).unwrap();
     host.keys_are(Keys::Keypad(KEYPAD));
     let asked = Rc::new(RefCell::new(Asked::default()));
@@ -104,4 +108,27 @@ fn with_no_keyboard_ok_on_a_field_does_nothing() {
     host.key(Key::Arrow(Direction::Down)).unwrap();
     host.key(Key::Ok).unwrap();
     assert_eq!(host.text("shown").unwrap_or_default(), "");
+}
+
+/// What the keyboard inserted is cut to the field's `maxlength`, counted in UTF-16 units.
+/// A longer text that the app set can be shortened and takes no more.
+#[test]
+fn the_keyboards_text_keeps_the_fields_maxlength() {
+    let limited = |value: &str| {
+        PAGE.replace("address = \"\"", &format!("address = \"{value}\""))
+            .replace("input=edit", "input=edit maxlength=4")
+    };
+    for (value, given, kept) in [
+        ("", "abcdef", "abcd"),
+        ("", "abc\u{1f98a}", "abc"),
+        ("ad", "abbbd", "abbd"),
+        ("abcdefgh", "abcdefg", "abcdefg"),
+        ("abcdefgh", "abcdefghi", "abcdefgh"),
+    ] {
+        let (mut host, asked) = boot_page(&limited(value));
+        host.key(Key::Ok).unwrap();
+        put_away(&mut host, &asked, Some(given));
+        assert_eq!(host.text("shown").as_deref(), Some(kept), "{given}");
+        assert_eq!(host.field_text(host.find("field").unwrap()), kept);
+    }
 }

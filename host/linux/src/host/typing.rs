@@ -518,16 +518,37 @@ impl<
     fn edit(&mut self, field: u32, name: &str) {
         let mut text = field_value(&self.snapshot, &self.companion, &self.typed, field).to_string();
         let mut characters = name.chars();
-        let meta = self.companion.node(field);
-        let max = meta.and_then(|m| m.preferences.as_ref()?.max_length);
-        let used = text.encode_utf16().count();
-        let full = |c: char| max.is_some_and(|max| used + c.len_utf16() > max as usize);
         match (characters.next(), characters.next()) {
-            (Some(character), None) if full(character) => return,
             (Some(character), None) => text.push(character),
             _ if name == "Backspace" && text.pop().is_some() => {}
             _ => return,
         }
-        self.type_text(field, text);
+        let text = self.within_limit(field, text);
+        if text != self.field_text(field) {
+            self.type_text(field, text);
+        }
+    }
+
+    /// `text`, as a keyboard left the text of `field`, within the field's `maxlength` in
+    /// UTF-16 units. Only what was inserted is cut, so a longer text that the app set can
+    /// still be shortened (LLP 1172.015).
+    pub(super) fn within_limit(&self, field: u32, mut text: String) -> String {
+        let meta = self.companion.node(field);
+        let Some(limit) = meta.and_then(|m| m.preferences.as_ref()?.max_length) else {
+            return text;
+        };
+        let old = self.field_text(field);
+        let same = |(a, b): (char, char)| (a == b).then_some(a.len_utf8());
+        let start: usize = old.chars().zip(text.chars()).map_while(same).sum();
+        let (was, now) = (old[start..].chars().rev(), text[start..].chars().rev());
+        let tail = text.len() - was.zip(now).map_while(same).sum::<usize>();
+        let mut over = text.encode_utf16().count().saturating_sub(limit as usize);
+        let mut end = tail;
+        while let Some(last) = text[start..end].chars().next_back().filter(|_| over > 0) {
+            end -= last.len_utf8();
+            over = over.saturating_sub(last.len_utf16());
+        }
+        text.replace_range(end..tail, "");
+        text
     }
 }

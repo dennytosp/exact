@@ -98,6 +98,7 @@ fn a_placeholder_colour_survives_with_or_without_authored_preferences() {
       input placeholder="Hint" aria-label="Email" testId="both" inputmode="email" maxlength=12:
         ::placeholder:
           color="#ff000080"
+      input type="number" maxlength=12 aria-label="Count" testId="number"
 "##,
     )
     .unwrap();
@@ -124,6 +125,7 @@ fn a_placeholder_colour_survives_with_or_without_authored_preferences() {
     assert_eq!(both.placeholder_colour, tint.placeholder_colour);
     assert_eq!(both.input_mode.as_deref(), Some("email"));
     assert_eq!(both.max_length, Some(12));
+    assert_eq!(prefs("number").and_then(|p| p.max_length), None);
 }
 
 #[cfg(target_os = "linux")]

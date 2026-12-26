@@ -703,7 +703,7 @@ impl<
                     Mail::Typed(field, text) => {
                         self.typing = None;
                         if let Some(text) = text {
-                            self.type_text(field, text);
+                            self.type_text(field, self.within_limit(field, text));
                         }
                     }
                 }
